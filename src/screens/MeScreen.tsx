@@ -1,8 +1,8 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
-  ALargeSmall,
   ArrowLeft,
   Bookmark,
+  Bell,
   ChevronRight,
   CloudUpload,
   Contrast,
@@ -34,7 +34,6 @@ interface Props {
   categoriesSummary?: string
   presetsSummary: string
   typographySummary: string
-  uiFontSummary: string
   appearanceSummary: string
   translationSummary: string
   readAloudSummary: string
@@ -51,8 +50,9 @@ interface Props {
   onOpenFeedStore: () => void
   onOpenCategories: () => void
   onOpenPresets: () => void
+  onOpenSourceWatch: () => void
+  watchUnreadCount?: number
   onOpenTypographySettings: () => void
-  onOpenUiFontSettings: () => void
   onOpenAppearanceSettings: () => void
   onOpenTranslationSettings: () => void
   onOpenWikiSettings: () => void
@@ -100,7 +100,6 @@ export function MeScreen({
   categoriesSummary,
   presetsSummary,
   typographySummary,
-  uiFontSummary,
   appearanceSummary,
   translationSummary,
   readAloudSummary,
@@ -117,8 +116,9 @@ export function MeScreen({
   onOpenFeedStore,
   onOpenCategories,
   onOpenPresets,
+  onOpenSourceWatch,
+  watchUnreadCount = 0,
   onOpenTypographySettings,
-  onOpenUiFontSettings,
   onOpenAppearanceSettings,
   onOpenTranslationSettings,
   onOpenWikiSettings,
@@ -151,6 +151,7 @@ export function MeScreen({
           <ul className="paper-settings-panel paper-settings-search-panel"><Entry icon={Search} title="本地搜索" onClick={onOpenLocalSearch}/></ul>
         </section>
         <Group title="订阅与内容">
+          <Entry icon={Bell} title="关注动态" subtitle={watchUnreadCount ? `${watchUnreadCount} 篇新动态 · 跨预设提醒` : '跨预设更新提醒 · 按需监控'} badge={watchUnreadCount ? `${watchUnreadCount > 99 ? '99+' : watchUnreadCount} 未读` : null} onClick={onOpenSourceWatch}/>
           <Entry icon={Store} title="RSS 订阅商店" subtitle="发现和添加订阅" onClick={onOpenFeedStore} dataTour="me-feed-store"/>
           <Entry icon={Rss} title="自定义订阅与 OPML" subtitle={customSourcesSummary ?? 'RSS / Atom · OPML 导入导出'} onClick={onOpenCustomSources} dataTour="me-custom-sources"/>
           <Entry icon={LayoutGrid} title="分类与自动刷新" subtitle={categoriesSummary ?? '顺序、信源与刷新方式'} onClick={onOpenCategories}/>
@@ -158,7 +159,6 @@ export function MeScreen({
         </Group>
         <Group title="阅读体验">
           <Entry icon={Type} title="阅读字体" subtitle={typographySummary} onClick={onOpenTypographySettings}/>
-          <Entry icon={ALargeSmall} title="界面字体" subtitle={uiFontSummary} onClick={onOpenUiFontSettings}/>
           <Entry icon={Contrast} title="外观" subtitle={appearanceSummary} onClick={onOpenAppearanceSettings}/>
           <Entry icon={Languages} title="翻译" subtitle={translationSummary} onClick={onOpenTranslationSettings} dataTour="me-translation"/>
           <Entry icon={BookOpen} title="划词百科" subtitle="划词查询与百科源" onClick={onOpenWikiSettings}/>

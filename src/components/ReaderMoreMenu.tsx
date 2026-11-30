@@ -1,7 +1,4 @@
-import { useRef } from 'react'
 import { Copy, FileDown, Globe, RefreshCw, Share2, X, type LucideIcon } from 'lucide-react'
-
-import { useSwipeDismiss } from '../hooks/useEdgeSwipeBack'
 
 interface Props {
   open: boolean
@@ -15,9 +12,6 @@ interface Props {
   onExportMarkdown: () => void
   onOpenOriginal: () => void
   onReextract: () => void
-  /** 悬浮上下翻页手柄开关 */
-  floatReaderNav?: boolean
-  onToggleFloatReaderNav?: (enabled: boolean) => void
 }
 
 interface ActionRowProps {
@@ -34,12 +28,12 @@ function ActionRow({ icon: Icon, title, caption, disabled, onClick }: ActionRowP
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="flex w-full items-center gap-3 rounded-2xl border border-haze bg-ink-raised/50 px-3.5 py-3 text-left transition-colors hover:border-cinnabar/50 hover:bg-cinnabar/5 disabled:opacity-35"
+      className="group flex min-h-[72px] w-full items-center gap-3.5 px-4 py-3 text-left transition-colors hover:bg-paper/5 active:bg-paper/8 disabled:cursor-default disabled:opacity-40"
     >
-      <Icon size={17} strokeWidth={1.6} className="shrink-0 text-paper-muted" />
+      <Icon size={18} strokeWidth={1.65} className="shrink-0 text-paper-muted transition-colors group-hover:text-paper" aria-hidden="true" />
       <span className="min-w-0 flex-1">
-        <span className="block text-[14px] text-paper">{title}</span>
-        <span className="mt-0.5 block font-mono text-[10px] text-paper-faint">{caption}</span>
+        <span className="block text-[14.5px] font-medium leading-[1.4] text-paper">{title}</span>
+        <span className="mt-1 block text-[12px] leading-[1.5] text-paper-muted">{caption}</span>
       </span>
     </button>
   )
@@ -60,47 +54,37 @@ export function ReaderMoreMenu({
   onExportMarkdown,
   onOpenOriginal,
   onReextract,
-  floatReaderNav = true,
-  onToggleFloatReaderNav,
 }: Props) {
-  // 左缘右滑返回：整块菜单（含遮罩）一起滑出，露出正文。
-  const surfaceRef = useRef<HTMLDivElement>(null)
-  useSwipeDismiss(surfaceRef, open, onClose)
-
   if (!open) return null
 
   return (
-    <div
-      ref={surfaceRef}
-      className="swipe-back-surface absolute inset-0 z-40 flex flex-col justify-end"
-      data-no-page-tap
-    >
+    <div className="absolute inset-0 z-40 flex flex-col justify-end" data-no-page-tap>
       <button
         type="button"
         aria-label="关闭更多菜单"
-        className="min-h-0 flex-1 bg-ink/40"
+        className="absolute inset-0 bg-black/35"
         onClick={onClose}
       />
       <div
         role="dialog"
         aria-label="更多操作"
-        className="max-h-[85vh] shrink-0 overflow-y-auto border-t border-haze bg-ink pt-3"
+        className="relative z-10 mx-auto max-h-[85vh] w-full shrink-0 overflow-y-auto rounded-t-[22px] border-t border-haze bg-ink pt-3 shadow-[0_-12px_36px_rgba(0,0,0,0.12)] sm:mb-5 sm:max-w-[620px] sm:rounded-[22px] sm:border"
         style={{ paddingBottom: 'calc(var(--sab) + 12px)' }}
       >
-        <div className="page-x mx-auto w-full max-w-3xl space-y-3">
+        <div className="page-x mx-auto w-full max-w-[620px] space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] tracking-[0.16em] text-paper-faint">更多操作</span>
+            <span className="text-[15px] font-semibold tracking-[-0.015em] text-paper">更多操作</span>
             <button
               type="button"
               onClick={onClose}
               aria-label="关闭"
-              className="flex h-8 w-8 items-center justify-center text-paper-muted"
+              className="flex h-9 w-9 items-center justify-center rounded-full text-paper-muted transition-colors hover:bg-paper/5 hover:text-paper"
             >
               <X size={16} strokeWidth={1.7} />
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div className="divide-y divide-haze/75 overflow-hidden rounded-[16px] border border-haze bg-ink-raised/45">
             <ActionRow
               icon={Share2}
               title="分享文章"
@@ -130,7 +114,7 @@ export function ReaderMoreMenu({
             <ActionRow
               icon={Globe}
               title="在浏览器核对原文"
-              caption={hasOriginUrl ? '站内阅读为主，核对时才外跳' : '这篇没有原文地址'}
+              caption={hasOriginUrl ? '查看来源网站上的文章' : '这篇没有原文地址'}
               disabled={!hasOriginUrl}
               onClick={onOpenOriginal}
             />
@@ -140,32 +124,6 @@ export function ReaderMoreMenu({
               caption="排版异常或内容缺失时再抓一次"
               onClick={onReextract}
             />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-2xl border border-haze bg-ink-raised/50 px-3.5 py-3">
-            <div className="min-w-0">
-              <span className="block text-[14px] text-paper">悬浮翻页手柄</span>
-              <span className="mt-0.5 block font-mono text-[10px] text-paper-faint">
-                正文页浮动 ▲▼，可拖动位置
-              </span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={floatReaderNav}
-              aria-label="悬浮翻页手柄"
-              onClick={() => onToggleFloatReaderNav?.(!floatReaderNav)}
-              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
-                floatReaderNav ? 'bg-cinnabar' : 'bg-ink-raised ring-1 ring-haze'
-              }`}
-            >
-              <span
-                aria-hidden
-                className={`absolute top-0.5 h-5 w-5 rounded-full bg-paper shadow transition-transform ${
-                  floatReaderNav ? 'translate-x-[22px]' : 'translate-x-0.5'
-                }`}
-              />
-            </button>
           </div>
         </div>
       </div>

@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronDown, CircleMinus, PencilLine } from 'lucide-react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, CircleMinus, PencilLine } from 'lucide-react'
 
-import { useAnchoredPanel } from '../hooks/useAnchoredPanel'
 import { useLongPressAction } from '../hooks/useLongPressAction'
 import type { Point } from '../lib/contextActions'
 import {
@@ -11,7 +10,6 @@ import {
   type CategoryId,
   type NewsCategory,
 } from '../sources/categories'
-import { AnchoredPanel } from './AnchoredPanel'
 import { PromptDialog } from './ConfirmDialog'
 import { ContextActionMenu, type ContextActionItem } from './ContextActionMenu'
 
@@ -30,12 +28,14 @@ interface Props {
 
 const BASE_INDICATOR_WIDTH = 16 // 16px 精致杂志书签指示条
 
+export interface CategoryRailGestureHandle {
+  followSwipe: (offset: number, width: number, transitionMs?: number) => void
+}
+
 /**
- * 墨砚分类轨道：只铺满一行，超出屏幕的分类不再靠横滑找，
- * 由行尾的 ▼ 触发按钮展开面板一次性列出全部分类。
- * 列表横滑切换分类时，轨道仍跟手横滑联动、丝滑水墨拉伸与自动居中对齐。
+ * 墨砚分类轨道：支持跟手横滑实时联动、丝滑水墨拉伸与自动居中对齐。
  */
-export function CategoryRail({
+export const CategoryRail = forwardRef<CategoryRailGestureHandle, Props>(function CategoryRail({
   categories,
   activeId,
   onChange,
@@ -46,7 +46,9 @@ export function CategoryRail({
   onRemoveCategory,
   onRenameCategory,
   onMoveCategory,
-}: Props) {
+}, gestureRef) {
+  const indicatorRef = useRef<HTMLSpanElement>(null)
+  const lastSwipeTargetRef = useRef<CategoryId | null>(null)
   const scrollerRef = useRef<HTMLDivElement>(null)
   const tabRefs = useRef<Map<CategoryId, HTMLButtonElement>>(new Map())
   const lastActiveIdRef = useRef(activeId)
@@ -60,10 +62,6 @@ export function CategoryRail({
     null,
   )
   const [renameCategoryId, setRenameCategoryId] = useState<CategoryId | null>(null)
-  const [panelOpen, setPanelOpen] = useState(false)
-  const triggerRef = useRef<HTMLButtonElement>(null)
-  const closePanel = useCallback(() => setPanelOpen(false), [])
-  const { panelRef, box } = useAnchoredPanel({ open: panelOpen, triggerRef, onClose: closePanel })
   const longPress = useLongPressAction<CategoryId>((categoryId, anchor) => {
     setActionMenu({ categoryId, anchor })
   })
@@ -83,34 +81,16 @@ export function CategoryRail({
   const actionIndex = actionCategory && !isDynamicCategory(actionCategory.id)
     ? movableCategories.findIndex((category) => category.id === actionCategory.id)
     : -1
-  /** 「收藏」「推荐」是系统保留分类，不给重命名 / 移出 / 排序 */
-  const canManageCategory = (id: CategoryId) =>
-    !isDynamicCategory(id) &&
-    (Boolean(onRenameCategory) ||
-      Boolean(onRemoveCategory) ||
-      (Boolean(onMoveCategory) && movableCategories.length > 1))
   const actionItems: ContextActionItem[] = actionCategory
     ? [
-        ...(onMoveCategory && actionIndex > 0
-          ? [
-              {
-                id: 'move-left',
-                label: '向前移动',
-                icon: ArrowLeft,
-                onSelect: () => onMoveCategory(actionCategory.id, -1),
-              },
-            ]
-          : []),
-        ...(onMoveCategory && actionIndex >= 0 && actionIndex < movableCategories.length - 1
-          ? [
-              {
-                id: 'move-right',
-                label: '向后移动',
-                icon: ArrowRight,
-                onSelect: () => onMoveCategory(actionCategory.id, 1),
-              },
-            ]
-          : []),
+        ...(onMoveCategory && actionIndex > 0 ? [{
+          id: 'move-left', label: '向前移动', icon: ArrowLeft,
+          onSelect: () => onMoveCategory(actionCategory.id, -1),
+        }] : []),
+        ...(onMoveCategory && actionIndex >= 0 && actionIndex < movableCategories.length - 1 ? [{
+          id: 'move-right', label: '向后移动', icon: ArrowRight,
+          onSelect: () => onMoveCategory(actionCategory.id, 1),
+        }] : []),
         ...(!isDynamicCategory(actionCategory.id) && onRenameCategory
           ? [
               {
@@ -177,6 +157,66 @@ export function CategoryRail({
     return center
   }
 
+  useImperativeHandle(gestureRef, () => ({
+    followSwipe: (offset, viewportWidth, animationMs = 0) => {
+      const indicator = indicatorRef.current
+      const scroller = scrollerRef.current
+      if (!indicator || !scroller || activeIndex < 0 || viewportWidth <= 0) return
+      const base = getTabCenter(activeId)
+      const targetIndex = offset < 0
+        ? Math.min(activeIndex + 1, categories.length - 1)
+        : Math.max(activeIndex - 1, 0)
+      const progress = Math.min(1, Math.abs(offset) / viewportWidth)
+      const target = getTabCenter(categories[targetIndex].id)
+      const center = base + (target - base) * progress
+      const stretch = targetIndex === activeIndex ? 0 : Math.sin(progress * Math.PI) * 5
+      const width = BASE_INDICATOR_WIDTH + stretch
+      // Keep the indicator's layout width constant: changing width every
+      // pointer frame invalidates the entire old WebView 69 category rail.
+      // translate3d + scaleX preserves the original liquid-stretch animation.
+      indicator.style.transition = animationMs > 0
+        ? `transform ${animationMs}ms var(--ease-ink)` : 'none'
+      indicator.style.transform = `translate3d(${center - BASE_INDICATOR_WIDTH / 2}px, 0, 0) scaleX(${width / BASE_INDICATOR_WIDTH})`
+      // Only two labels change during a gesture; writing styles for every
+      // category used to invalidate the entire masked scrolling rail per frame.
+      const tabTransition = animationMs > 0 ? `opacity ${animationMs}ms var(--ease-ink)` : 'none'
+      const setOpacity = (id: CategoryId, opacity: number) => {
+        const el = tabRefs.current.get(id)
+        if (!el) return
+        if (el.style.transition !== tabTransition) el.style.transition = tabTransition
+        el.style.opacity = String(opacity)
+      }
+      const targetId = categories[targetIndex].id
+      const lastTargetId = lastSwipeTargetRef.current
+      if (lastTargetId && lastTargetId !== targetId && lastTargetId !== activeId) {
+        setOpacity(lastTargetId, 0.68)
+      }
+      setOpacity(activeId, 1 - 0.32 * progress)
+      if (targetIndex !== activeIndex) setOpacity(targetId, 0.68 + 0.32 * progress)
+      lastSwipeTargetRef.current = targetId
+
+      const { scrollWidth, clientWidth } = scrollerMetricsRef.current
+      const maxScroll = Math.max(0, scrollWidth - clientWidth)
+      if (maxScroll <= 0) return
+      const visibleX = center - scroller.scrollLeft
+      const edge = 24
+      // Keep the indicator within the visible rail. Avoid native scrollLeft
+      // writes on ordinary drag frames: they trigger a full scroll-layer commit
+      // in WebView 69 even if the destination barely moved.
+      const neededScroll = visibleX < edge
+        ? center - edge
+        : visibleX > clientWidth - edge
+          ? center - clientWidth + edge
+          : scroller.scrollLeft
+      const targetScroll = Math.max(0, Math.min(maxScroll, neededScroll))
+      if (animationMs > 0 && typeof scroller.scrollTo === 'function') {
+        scroller.scrollTo({ left: Math.max(0, Math.min(maxScroll, center - clientWidth / 2)), behavior: 'smooth' })
+      } else if (Math.abs(targetScroll - scroller.scrollLeft) >= 4) {
+        scroller.scrollLeft = targetScroll
+      }
+    },
+  }), [activeId, activeIndex, categories])
+
   // 算出滑动进度与指示器位置
   const width =
     containerWidth > 0
@@ -228,7 +268,7 @@ export function CategoryRail({
   }
 
   const indicatorWidth = BASE_INDICATOR_WIDTH + stretch
-  const indicatorLeft = currentCenter > 0 ? currentCenter - indicatorWidth / 2 : 0
+  const indicatorLeft = currentCenter > 0 ? currentCenter - BASE_INDICATOR_WIDTH / 2 : 0
 
   // 指示器过渡动画规则：
   // 1. 无障碍减弱动画：none
@@ -238,10 +278,10 @@ export function CategoryRail({
   const indicatorTransition = reduced
     ? 'none'
     : transitionMs > 0
-      ? `transform ${transitionMs}ms var(--ease-ink), width ${transitionMs}ms var(--ease-ink)`
+      ? `transform ${transitionMs}ms var(--ease-ink)`
       : isDragging
         ? 'none'
-        : 'transform 260ms var(--ease-ink), width 260ms var(--ease-ink)'
+        : 'transform 260ms var(--ease-ink)'
 
   // 轨道滚动居中：滑动中同步跟手平移轨道，松手或点击时平滑对齐
   useEffect(() => {
@@ -267,19 +307,20 @@ export function CategoryRail({
   }, [activeId, currentCenter, isDragging, transitionMs])
 
   return (
-    <div className="relative flex items-center">
+    <div className="editorial-category-rail relative">
       <div
         ref={scrollerRef}
-        // 分类不再靠横滑找：这一行只铺满一屏，超出的分类进行尾 ▼ 面板，
-        // 因此要 min-w-0 flex-1 让出 ▼ 按钮的位置，并关掉横向溢出。
-        // 上游把 padding 收敛到 .page-x，这里保留显式 px-* 与之等效（数值一致，且不依赖 utilities.css 的层叠顺序）。
-        className="page-x horizontal-scroll-rail scroll-hidden mask-fade-x relative flex min-w-0 flex-1 gap-0.5 overflow-x-hidden"
+        className="page-x horizontal-scroll-rail scroll-hidden mask-fade-x relative flex gap-0.5 overflow-x-auto"
         role="tablist"
         aria-label="新闻分类"
       >
         {categories.map((category, index) => {
           const isActiveTab = category.id === activeId
-          const canManage = canManageCategory(category.id)
+          const canManage = !isDynamicCategory(category.id) && (
+            Boolean(onRenameCategory) ||
+            Boolean(onRemoveCategory) ||
+            (Boolean(onMoveCategory) && movableCategories.length > 1)
+          )
           // 计算字体的渐变权重 (0 ~ 1)
           let weight = 0
           if (isDragging || transitionMs > 0) {
@@ -350,110 +391,17 @@ export function CategoryRail({
         {/* 唯一动态浮动指示器 */}
         {currentCenter > 0 && (
           <span
+            ref={indicatorRef}
             className="pointer-events-none absolute bottom-1 left-0 h-[2.5px] rounded-full bg-cinnabar shadow-[0_1px_5px_rgba(196,92,74,0.4)] will-change-transform"
             style={{
-              width: `${indicatorWidth}px`,
-              transform: `translate3d(${indicatorLeft}px, 0, 0)`,
+              width: `${BASE_INDICATOR_WIDTH}px`,
+              transform: `translate3d(${indicatorLeft}px, 0, 0) scaleX(${indicatorWidth / BASE_INDICATOR_WIDTH})`,
               transition: indicatorTransition,
             }}
             aria-hidden
           />
         )}
       </div>
-
-      {/* 一行放不下的分类：行尾 ▼ 展开面板一次看全，不必再左右滑着找 */}
-      <div className="shrink-0 pr-4 pl-1 sm:pr-6 md:pr-8 lg:pr-10">
-        <button
-          ref={triggerRef}
-          type="button"
-          onClick={() => setPanelOpen((open) => !open)}
-          aria-haspopup="dialog"
-          aria-expanded={panelOpen}
-          aria-label={`展开全部分类，共 ${categories.length} 个`}
-          className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-200 active:scale-95 ${
-            panelOpen
-              ? 'border border-paper-faint/60 bg-ink-raised text-paper'
-              : 'border border-haze/80 bg-ink-raised/60 text-paper-muted/90 hover:border-paper-faint/50 hover:bg-ink-raised hover:text-paper'
-          }`}
-        >
-          <ChevronDown
-            size={14}
-            strokeWidth={2}
-            className={`transition-transform duration-200 ${panelOpen ? 'rotate-180' : ''}`}
-          />
-        </button>
-      </div>
-
-      {panelOpen && (
-        <AnchoredPanel
-          box={box}
-          panelRef={panelRef}
-          ariaLabel="选择分类"
-          closeLabel="关闭分类面板"
-          title={`分类 · ${categories.length}`}
-          onClose={closePanel}
-        >
-          <div
-            role="radiogroup"
-            aria-label="分类列表"
-            className="flex min-h-0 flex-1 flex-wrap content-start gap-1.5 overflow-y-auto px-3 py-2.5"
-          >
-            {categories.map((category) => {
-              const isSelected = category.id === activeId
-              const canManage = canManageCategory(category.id)
-              return (
-                <button
-                  key={category.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSelected}
-                  aria-haspopup={canManage ? 'menu' : undefined}
-                  aria-label={`${category.label}${canManage ? '，长按管理' : ''}`}
-                  onClick={() => {
-                    if (longPress.consumeClick(category.id)) return
-                    onChange(category.id)
-                    setPanelOpen(false)
-                  }}
-                  onPointerDown={
-                    canManage ? (event) => longPress.start(category.id, event) : undefined
-                  }
-                  onPointerMove={canManage ? longPress.move : undefined}
-                  onPointerUp={canManage ? longPress.cancel : undefined}
-                  onPointerCancel={canManage ? longPress.cancel : undefined}
-                  onPointerLeave={canManage ? longPress.cancel : undefined}
-                  onContextMenu={
-                    canManage
-                      ? (event) => {
-                          event.preventDefault()
-                          setActionMenu({
-                            categoryId: category.id,
-                            anchor: { x: event.clientX, y: event.clientY },
-                          })
-                        }
-                      : undefined
-                  }
-                  className={`custom-long-press-target flex max-w-full shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] transition-all duration-200 active:scale-95 ${
-                    isSelected
-                      ? 'bg-paper font-medium text-ink shadow-2xs ring-1 ring-paper/25'
-                      : 'border border-haze/80 bg-ink-raised/60 text-paper-muted/90 hover:border-paper-faint/50 hover:bg-ink-raised hover:text-paper'
-                  }`}
-                  style={{ WebkitTouchCallout: 'none' }}
-                >
-                  <span className="max-w-[150px] truncate whitespace-nowrap">
-                    {category.label}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-
-          {Boolean(onRenameCategory || onRemoveCategory) && (
-            <p className="border-t border-haze/70 px-3 py-2 font-mono text-[9.5px] leading-relaxed text-paper-faint">
-              长按分类可重命名或从当前预设移出
-            </p>
-          )}
-        </AnchoredPanel>
-      )}
 
       <ContextActionMenu
         open={Boolean(actionCategory && actionMenu && actionItems.length)}
@@ -481,5 +429,5 @@ export function CategoryRail({
       />
     </div>
   )
-}
+})
 

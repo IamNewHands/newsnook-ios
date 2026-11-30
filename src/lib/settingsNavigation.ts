@@ -4,6 +4,7 @@ type CategoryReturnTo = 'presets' | 'me'
 
 export type SettingsRoute =
   | { name: 'presets' }
+  | { name: 'source-watch' }
   | { name: 'categories'; returnTo?: CategoryReturnTo }
   | { name: 'category-sources'; categoryId: CategoryId; returnTo?: CategoryReturnTo }
   | { name: 'category-edit'; categoryId?: CategoryId; returnTo?: CategoryReturnTo }
@@ -11,7 +12,6 @@ export type SettingsRoute =
   | { name: 'feed-store'; returnTo?: 'custom-sources' }
   | { name: 'channels'; returnTo?: CategoryReturnTo }
   | { name: 'typography' }
-  | { name: 'ui-font' }
   | { name: 'appearance' }
   | { name: 'custom-scheme' }
   | { name: 'storage' }
