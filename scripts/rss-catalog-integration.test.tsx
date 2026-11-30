@@ -29,9 +29,11 @@ try {
   }
   await act(async () => root.render(<FeedStoreScreen prefs={DEFAULT_PREFERENCES} currentCategoryId="cn-headlines" currentPresetId="test" currentPresetName="日常" enabledIds={[]} catalogService={catalogService} onSubscribe={() => { created++; return ok() }} onAddBuiltinToCategory={() => { added++; return ok() }} onPause={ok} onUpdateSubscription={ok} onDelete={ok} onOpenSource={() => {}} onBack={() => {}} />))
   assert.ok(document.querySelector('section[aria-label="RSS 目录"]'), 'the normal store entry opens the offline catalog')
+  // Wait for the injected catalog to render. Loading the runtime service here
+  // would fetch the bundled seed through the stubbed fetch below, which only
+  // returns RSS XML for previews.
   await act(async () => {
-    const { rssCatalogService } = await import('../src/features/rssCatalog/runtime')
-    await rssCatalogService.load()
+    for (let i = 0; i < 100 && !document.querySelector('[data-catalog-feed]'); i += 1) await new Promise((resolve) => setTimeout(resolve, 10))
   })
   const first = document.querySelector('[data-catalog-feed]') as HTMLButtonElement
   assert.ok(first)
