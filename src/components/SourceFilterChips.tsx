@@ -201,7 +201,7 @@ export function SourceFilterChips({
   }
 
   return (
-    <div className="relative w-full">
+    <div className="editorial-source-filters relative w-full">
       <div className="page-x lg:px-6 xl:px-8 2xl:px-10 mx-auto flex max-w-[2400px] items-center gap-1.5 py-0.5 select-none">
         <button
           ref={triggerRef}
@@ -247,6 +247,7 @@ export function SourceFilterChips({
         {selectedSource && (
           <button
             type="button"
+            aria-pressed={selectedSourceId === null}
             onClick={() => onSelect(null)}
             aria-label="取消信源筛选，显示全部"
             className="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-haze/80 bg-ink-raised/60 text-paper-muted transition-colors hover:border-paper-faint/50 hover:text-paper active:scale-95"
@@ -254,6 +255,7 @@ export function SourceFilterChips({
             <X size={12} strokeWidth={2} />
           </button>
         )}
+
       </div>
 
       {panelOpen && (

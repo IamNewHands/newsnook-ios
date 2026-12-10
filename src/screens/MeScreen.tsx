@@ -3,6 +3,7 @@ import {
   ALargeSmall,
   ArrowLeft,
   Bookmark,
+  Bell,
   ChevronRight,
   CloudUpload,
   Contrast,
@@ -13,6 +14,7 @@ import {
   Languages,
   LayoutGrid,
   LayoutTemplate,
+  Menu,
   Rss,
   Store,
   ServerCog,
@@ -24,6 +26,7 @@ import {
 
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { revealItems } from '../lib/motion'
+import { useOpenNavDrawer } from '../lib/navDrawerContext'
 import type { Article } from '../lib/types'
 
 interface Props {
@@ -51,6 +54,8 @@ interface Props {
   onOpenFeedStore: () => void
   onOpenCategories: () => void
   onOpenPresets: () => void
+  onOpenSourceWatch: () => void
+  watchUnreadCount?: number
   onOpenTypographySettings: () => void
   onOpenUiFontSettings: () => void
   onOpenAppearanceSettings: () => void
@@ -117,6 +122,8 @@ export function MeScreen({
   onOpenFeedStore,
   onOpenCategories,
   onOpenPresets,
+  onOpenSourceWatch,
+  watchUnreadCount = 0,
   onOpenTypographySettings,
   onOpenUiFontSettings,
   onOpenAppearanceSettings,
@@ -131,12 +138,13 @@ export function MeScreen({
   onBackToReading,
 }: Props) {
   const reduced = useReducedMotion()
+  const openNavDrawer = useOpenNavDrawer()
   const rootRef = useRef<HTMLDivElement>(null)
   useEffect(() => { revealItems(rootRef.current, reduced) }, [historyCount, later.length, reduced])
   return <section className="paper-settings-root flex min-h-0 flex-1 flex-col">
     <header className="paper-settings-header">
       <div className="paper-settings-container">
-        <div className="paper-settings-brand">{onBackToReading && <button type="button" onClick={onBackToReading} aria-label="返回阅读" className="paper-settings-back"><ArrowLeft size={20}/></button>}<span className="paper-settings-brand-dot"/>有所闻</div>
+        <div className="paper-settings-brand">{openNavDrawer && <button type="button" onClick={openNavDrawer} aria-label="打开导航侧边栏" className="paper-settings-back"><Menu size={19}/></button>}{onBackToReading && <button type="button" onClick={onBackToReading} aria-label="返回阅读" className="paper-settings-back"><ArrowLeft size={20}/></button>}<span className="paper-settings-brand-dot"/>有所闻</div>
         <h1>设置</h1><p className="paper-settings-reading-count">已读 {readCount} 篇</p>
       </div>
     </header>
@@ -151,6 +159,7 @@ export function MeScreen({
           <ul className="paper-settings-panel paper-settings-search-panel"><Entry icon={Search} title="本地搜索" onClick={onOpenLocalSearch}/></ul>
         </section>
         <Group title="订阅与内容">
+          <Entry icon={Bell} title="关注动态" subtitle={watchUnreadCount ? `${watchUnreadCount} 篇新动态 · 跨预设提醒` : '跨预设更新提醒 · 按需监控'} badge={watchUnreadCount ? `${watchUnreadCount > 99 ? '99+' : watchUnreadCount} 未读` : null} onClick={onOpenSourceWatch}/>
           <Entry icon={Store} title="RSS 订阅商店" subtitle="发现和添加订阅" onClick={onOpenFeedStore} dataTour="me-feed-store"/>
           <Entry icon={Rss} title="自定义订阅与 OPML" subtitle={customSourcesSummary ?? 'RSS / Atom · OPML 导入导出'} onClick={onOpenCustomSources} dataTour="me-custom-sources"/>
           <Entry icon={LayoutGrid} title="分类与自动刷新" subtitle={categoriesSummary ?? '顺序、信源与刷新方式'} onClick={onOpenCategories}/>

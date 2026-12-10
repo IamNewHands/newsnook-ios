@@ -38,6 +38,7 @@ const html = renderToStaticMarkup(createElement(MeScreen, {
   onOpenFeedStore: noop,
   onOpenCategories: noop,
   onOpenPresets: noop,
+  onOpenSourceWatch: noop,
   onOpenTypographySettings: noop,
   onOpenUiFontSettings: noop,
   onOpenAppearanceSettings: noop,
@@ -79,7 +80,7 @@ for (const key of ['me-reading', 'me-feed-store', 'me-custom-sources', 'me-prese
 
 const handlers = [
   'onOpenLater', 'onOpenHistory', 'onOpenLocalSearch', 'onOpenFeedStore',
-  'onOpenCustomSources', 'onOpenCategories', 'onOpenPresets',
+  'onOpenCustomSources', 'onOpenCategories', 'onOpenPresets', 'onOpenSourceWatch',
   'onOpenTypographySettings', 'onOpenUiFontSettings', 'onOpenAppearanceSettings',
   'onOpenTranslationSettings', 'onOpenWikiSettings', 'onOpenReadAloudSettings', 'onOpenAiSettings',
   'onOpenProxySettings', 'onOpenStorageSettings', 'onOpenAccountSync', 'onOpenAbout',

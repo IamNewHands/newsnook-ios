@@ -1,18 +1,23 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronLeft, Loader2, RotateCw, Search, X } from 'lucide-react'
+import { ChevronLeft, EyeOff, Loader2, Menu, RotateCw, Search, X } from 'lucide-react'
+import { WatchInboxButton } from '../features/sourceWatch/WatchInboxButton'
 
 import { ArticleRow, LeadStory } from '../components/ArticleItem'
+import { ViewportArticleRow } from '../components/ViewportArticleRow'
 import { BrandLogo } from '../components/BrandLogo'
-import { CategoryRail } from '../components/CategoryRail'
+import { CategoryRail, type CategoryRailGestureHandle } from '../components/CategoryRail'
 import { FeedLayoutSwitcher } from '../components/FeedLayoutSwitcher'
 import { FeedSkeleton } from '../components/FeedSkeleton'
 import { PullIndicator } from '../components/PullIndicator'
 import { SourceFilterChips } from '../components/SourceFilterChips'
+import { ContextActionMenu } from '../components/ContextActionMenu'
+import type { Point } from '../lib/contextActions'
 import { useIsDesktop } from '../hooks/useMediaQuery'
 import { usePullToRefresh } from '../hooks/usePullToRefresh'
 import { useReducedMotion } from '../hooks/useReducedMotion'
 import { useSwipeCategory, type SwipeDirection } from '../hooks/useSwipeCategory'
 import { inkPulse, markRevealedAll, revealItems } from '../lib/motion'
+import { isDrawerEdgeStart } from '../lib/edgeSwipeBack'
 import { SCROLL_SURFACE_ATTR } from '../lib/gestureStyles'
 import type { PaginationViewState } from '../lib/feedPagination'
 import { chineseDate, dayBucket, relativeTime } from '../lib/time'
@@ -83,14 +88,21 @@ interface Props {
   onBrandTap?: () => void
   /** 打开本地离线搜索；与 searchTemplate 的站内联网搜索是两回事 */
   onOpenLocalSearch?: () => void
+  /** 全局关注动态收件箱。未读数量跨预设计算，不依赖当前信息流。 */
+  onOpenWatch?: () => void
+  watchUnreadCount?: number
   /** 递增时触发与下拉相同的刷新动画与加载（底栏双击速闻） */
   pullRefreshSeq?: number
   catalogSource?: NewsSource
   resolvedTheme?: ResolvedTheme
+  /** 侧边栏模式：App 已完成断点门控（仅移动端布局为 true），本组件直接消费。 */
+  sidebarMode?: boolean
+  /** 打开导航侧边栏；仅品牌首页提供触发点（聚焦信源视图以返回键为锚点）。 */
+  onOpenNavDrawer?: () => void
 }
 
 /** 邻页预览：排版与正式列表对齐，并恢复该分类上次滚动位置，避免滑入时先顶后跳 */
-function CategoryPeek({
+const CategoryPeek = memo(function CategoryPeek({
   articles,
   showLead,
   readIds,
@@ -160,7 +172,7 @@ function CategoryPeek({
           />
         )}
         {homeFeedLayout === 'cards' ? (
-          <ul className="grid grid-cols-1 items-start gap-2.5 px-3.5 py-2.5 min-[360px]:grid-cols-2 min-[430px]:gap-3 min-[430px]:px-4">
+          <ul className="editorial-mobile-card-grid grid grid-cols-1 items-start gap-2.5 px-3.5 py-2.5 min-[360px]:grid-cols-2 min-[430px]:gap-3 min-[430px]:px-4">
             {rest.map((article) => (
               <ArticleRow
                 key={article.id}
@@ -201,7 +213,7 @@ function CategoryPeek({
       </div>
     </div>
   )
-}
+})
 
 export const FeedScreen = memo(function FeedScreen({
   title,
@@ -244,17 +256,27 @@ export const FeedScreen = memo(function FeedScreen({
   onBack,
   onBrandTap,
   onOpenLocalSearch,
+  onOpenWatch,
+  watchUnreadCount = 0,
   pullRefreshSeq = 0,
   catalogSource,
   resolvedTheme,
+  sidebarMode,
+  onOpenNavDrawer,
 }: Props) {
   const isDesktop = useIsDesktop()
   const reduced = useReducedMotion()
   const isBrandedHome = title === '有所闻'
+  /** 侧边栏模式 chrome：收起分类/信源栏，品牌栏让出导航触发点。 */
+  const sidebarChrome = sidebarMode === true
   const useCompactCards = !isDesktop && homeFeedLayout === 'cards'
   const listRef = useRef<HTMLDivElement>(null)
   const pulseRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const categoryRailGestureRef = useRef<CategoryRailGestureHandle>(null)
+  const followSwipe = useCallback((offset: number, width: number, animationMs: number) => {
+    categoryRailGestureRef.current?.followSwipe(offset, width, animationMs)
+  }, [])
   const wasRefreshing = useRef(refreshing)
   /** 各分类独立记住滚动位置，避免共用滚动容器时互相串位 */
   const scrollByCategory = useRef<Partial<Record<CategoryId, number>>>({})
@@ -267,13 +289,29 @@ export const FeedScreen = memo(function FeedScreen({
   const [searchQuery, setSearchQuery] = useState('')
   const [catalogMode, setCatalogMode] = useState<'search' | 'category' | null>(null)
   const [activeFwCat, setActiveFwCat] = useState<number | null>(null)
+  /** 条目长按上下文菜单（触点锚定；首个动作：隐藏所在信源） */
+  const [articleMenu, setArticleMenu] = useState<{ article: Article; anchor: Point } | null>(null)
+  const handleArticleLongPress = useCallback((article: Article, anchor: Point) => {
+    setArticleMenu({ article, anchor })
+  }, [])
   const profile = catalogState.page?.profile ?? (catalogSource ? catalogProfileFor(catalogSource) : undefined)
   const searchTemplate = Boolean(profile?.search)
   const frameworkCategories = profile?.categories
   const searching = catalogMode === 'search' && catalogState.loading
-  const searchResults = catalogMode === 'search' ? catalogState.history.flatMap((page) => page.articles).filter((article, index, all) => all.findIndex((item) => item.id === article.id) === index) : null
+  // Catalog pagination may contain duplicates. Deduplicate once per history
+  // update instead of doing O(n²) findIndex work on every gesture render.
+  const catalogArticles = useMemo(() => {
+    if (catalogMode === null) return null
+    const seen = new Set<string>()
+    return catalogState.history.flatMap((page) => page.articles).filter((article) => {
+      if (seen.has(article.id)) return false
+      seen.add(article.id)
+      return true
+    })
+  }, [catalogMode, catalogState.history])
+  const searchResults = catalogMode === 'search' ? catalogArticles : null
   const searchError = catalogState.error ?? null
-  const fwCatArticles = catalogMode === 'category' ? catalogState.history.flatMap((page) => page.articles).filter((article, index, all) => all.findIndex((item) => item.id === article.id) === index) : null
+  const fwCatArticles = catalogMode === 'category' ? catalogArticles : null
   const fwCatLoading = catalogMode === 'category' && catalogState.loading
   const fwCatExhausted = catalogState.exhausted
   useEffect(() => {
@@ -325,6 +363,23 @@ export const FeedScreen = memo(function FeedScreen({
       reduced,
       surfaceRef: listRef,
     })
+  /**
+   * 点品牌区回到顶部：滚真正承载 overflow 的 containerRef（listRef 只是内容壳）。
+   * 平滑滚动并同步分类滚动记忆（切走再切回不跳回旧位置）。
+   * 彩蛋连点计数照常——在顶时滚动为幂等 no-op，两者不冲突。
+   */
+  const scrollToFeedTop = useCallback(() => {
+    const el = containerRef.current
+    if (!el) return
+    // 特征检测：老 WebView 无 scrollTo 选项参数时退化为瞬时归零。
+    if (typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' })
+    } else {
+      el.scrollTop = 0
+    }
+    scrollTopRef.current = 0
+    if (categoryId) scrollByCategory.current[categoryId] = 0
+  }, [reduced, categoryId, containerRef])
   const lastPullRefreshSeq = useRef(pullRefreshSeq)
 
   useEffect(() => {
@@ -359,6 +414,7 @@ export const FeedScreen = memo(function FeedScreen({
 
   const { dragX, transitionMs, containerWidth } = useSwipeCategory({
     containerRef: trackRef,
+    activeKey: categoryId ?? undefined,
     disabled: !swipeEnabled,
     reduced,
     canGo: (direction) => Boolean(neighbourOf(direction)),
@@ -369,6 +425,11 @@ export const FeedScreen = memo(function FeedScreen({
       onCategoryChange?.(target.id)
     },
     onHorizontalLock: cancelPull,
+    onDragFrame: followSwipe,
+    // 侧边栏模式下，上半左缘右滑让位给抽屉开启手势
+    ignoreStart: sidebarMode
+      ? (clientX, clientY) => isDrawerEdgeStart(clientX, clientY, window.innerHeight)
+      : undefined,
   })
 
   const lead = showLead ? articles.find((item) => item.image) : undefined
@@ -465,6 +526,15 @@ export const FeedScreen = memo(function FeedScreen({
 
   const failed = statuses.filter((status) => status.state === 'error')
   const activeCategory = categories?.find((item) => item.id === categoryId)
+  /** 单源筛选生效时顶栏改显信源名：「为什么只看到这些」一眼可见。 */
+  const activeSourceName = availableSources?.find((source) => source.id === selectedSourceId)?.name
+  const sidebarOrientation = sidebarChrome
+    ? (activeSourceName ?? activeCategory?.label)
+    : undefined
+  /** 侧边栏模式下品牌栏口号换显当前分类名（或信源名），保持方位感；其余情况原样。 */
+  const brandTagline = sidebarChrome
+    ? (sidebarOrientation ?? '更大的世界，更好的判断')
+    : '更大的世界，更好的判断'
 
   const swipeTransition =
     transitionMs > 0 ? `transform ${transitionMs}ms var(--ease-ink)` : 'none'
@@ -491,10 +561,11 @@ export const FeedScreen = memo(function FeedScreen({
   }, [articles])
 
   const listBody = (
-    <div ref={listRef} className="w-full max-w-[2400px] mx-auto pb-12">
+    <div ref={listRef} className="editorial-feed-list w-full max-w-[2400px] mx-auto pb-12">
       {lead && (
         <LeadStory
           key={lead.id}
+          onLongPress={handleArticleLongPress}
           article={lead}
           read={readIds.has(lead.id)}
           saved={laterIds.has(lead.id)}
@@ -593,6 +664,7 @@ export const FeedScreen = memo(function FeedScreen({
             {searchResults.map((article) => (
               <ArticleRow
                 key={article.id}
+                onLongPress={handleArticleLongPress}
                 article={article}
                 read={readIds.has(article.id)}
                 saved={laterIds.has(article.id)}
@@ -612,6 +684,7 @@ export const FeedScreen = memo(function FeedScreen({
             {fwCatArticles.map((article) => (
               <ArticleRow
                 key={article.id}
+                onLongPress={handleArticleLongPress}
                 article={article}
                 read={readIds.has(article.id)}
                 saved={laterIds.has(article.id)}
@@ -673,11 +746,12 @@ export const FeedScreen = memo(function FeedScreen({
           )}
 
           {useCompactCards ? (
-            /* 手机双列卡片：连续优雅杂志流，卡片自然并排排满，左右严整对齐，杜绝被日期硬切碎导致的空洞与横竖混杂 */
-            <ul className="grid grid-cols-1 items-start gap-2.5 px-3.5 py-2.5 min-[360px]:grid-cols-2 min-[430px]:gap-3 min-[430px]:px-4">
+            /* 手机双列卡片：保留双列高密度，首条变为跨列编辑特写以建立阅读节奏。 */
+            <ul className="editorial-mobile-card-grid grid grid-cols-1 items-start gap-2.5 px-3.5 py-2.5 min-[360px]:grid-cols-2 min-[430px]:gap-3 min-[430px]:px-4">
               {rest.map((article) => (
-                <ArticleRow
+                <ViewportArticleRow
                   key={article.id}
+                  onLongPress={handleArticleLongPress}
                   article={article}
                   read={readIds.has(article.id)}
                   saved={laterIds.has(article.id)}
@@ -693,15 +767,16 @@ export const FeedScreen = memo(function FeedScreen({
           ) : !isDesktop ? (
             /* 移动端经典单列时间线：按今天/昨天/更早分组 */
             grouped.map(([bucket, items]) => (
-              <div key={bucket}>
-                <div className="page-x flex items-center gap-2.5 pt-5 pb-2 lg:px-6 xl:px-8 2xl:px-10">
+              <div key={bucket} className="editorial-feed-day-group">
+                <div className="editorial-feed-day page-x flex items-center gap-2.5 pt-5 pb-2 lg:px-6 xl:px-8 2xl:px-10">
                   <span className="font-mono text-[11px] font-medium tracking-[0.18em] text-paper-muted/90">{bucket}</span>
                   <span className="h-px w-8 bg-gradient-to-r from-haze/80 to-transparent" aria-hidden />
                 </div>
-                <ul className="divide-y divide-haze/35">
+                <ul className="editorial-feed-rows divide-y divide-haze/35">
                   {items.map((article) => (
-                    <ArticleRow
+                    <ViewportArticleRow
                       key={article.id}
+                      onLongPress={handleArticleLongPress}
                       article={article}
                       read={readIds.has(article.id)}
                       saved={laterIds.has(article.id)}
@@ -718,14 +793,14 @@ export const FeedScreen = memo(function FeedScreen({
             ))
           ) : homeFeedLayout === 'classic' ? (
             /* 桌面端经典单列时间线：居中舒适宽度，保持与移动端一致的经典阅读节奏 */
-            <div className="mx-auto w-full max-w-4xl px-4 py-2">
+            <div className="editorial-feed-timeline mx-auto w-full max-w-4xl px-4 py-2">
               {grouped.map(([bucket, items]) => (
-                <div key={bucket}>
-                  <div className="flex items-center gap-2.5 pt-5 pb-2">
+                <div key={bucket} className="editorial-feed-day-group">
+                  <div className="editorial-feed-day flex items-center gap-2.5 pt-5 pb-2">
                     <span className="font-mono text-[11px] font-medium tracking-[0.18em] text-paper-muted/90">{bucket}</span>
                     <span className="h-px w-8 bg-gradient-to-r from-haze/80 to-transparent" aria-hidden />
                   </div>
-                  <ul className="divide-y divide-haze/35">
+                  <ul className="editorial-feed-rows divide-y divide-haze/35">
                     {items.map((article) => (
                       <ArticleRow
                         key={article.id}
@@ -746,7 +821,7 @@ export const FeedScreen = memo(function FeedScreen({
             </div>
           ) : (
             /* 桌面端规则多列网格：双栏/多栏卡片杂志流 */
-            <ul className="grid grid-cols-2 gap-4 px-6 py-4 xl:grid-cols-3 2xl:grid-cols-4 min-[2100px]:grid-cols-5 xl:px-8 2xl:px-10 min-[2100px]:gap-5">
+            <ul className="editorial-desktop-card-grid grid grid-cols-2 gap-4 px-6 py-4 xl:grid-cols-3 2xl:grid-cols-4 min-[2100px]:grid-cols-5 xl:px-8 2xl:px-10 min-[2100px]:gap-5">
               {rest.map((article) => (
                 <ArticleRow
                   key={article.id}
@@ -841,10 +916,20 @@ export const FeedScreen = memo(function FeedScreen({
   )
 
   return (
-    <section className="relative flex min-h-0 flex-1 flex-col">
-      <header className="relative z-20 shrink-0 bg-ink/90 pt-2 pb-1.5 backdrop-blur-xl border-b border-haze/30">
+    <section className="editorial-feed-shell relative flex min-h-0 flex-1 flex-col">
+      <header className="editorial-feed-header relative z-20 shrink-0 pt-2 pb-1.5 border-b border-haze/30">
         <div className="page-x lg:px-6 xl:px-8 2xl:px-10 max-w-[2400px] mx-auto flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
+            {sidebarChrome && !onBack && onOpenNavDrawer && (
+              <button
+                type="button"
+                onClick={onOpenNavDrawer}
+                aria-label="打开导航侧边栏"
+                className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-transparent text-paper-muted transition-all hover:border-haze/60 hover:bg-ink-raised/50 hover:text-paper active:scale-95"
+              >
+                <Menu size={17} strokeWidth={1.7} />
+              </button>
+            )}
             {onBack && (
               <button type="button" onClick={onBack} aria-label="返回" className="-ml-1 p-1 hover:text-paper">
                 <ChevronLeft size={18} strokeWidth={1.5} className="text-paper-muted" />
@@ -855,8 +940,15 @@ export const FeedScreen = memo(function FeedScreen({
                 {onBrandTap ? (
                   <button
                     type="button"
-                    onClick={onBrandTap}
-                    aria-label="有所闻 - 返回顶部"
+                    onClick={() => {
+                      scrollToFeedTop()
+                      onBrandTap()
+                    }}
+                    aria-label={
+                      sidebarOrientation
+                        ? `有所闻 · ${sidebarOrientation} - 返回顶部`
+                        : '有所闻 - 返回顶部'
+                    }
                     className="group flex min-w-0 items-end gap-1.5 py-1 transition-opacity hover:opacity-85 active:scale-[0.99] focus:outline-hidden"
                   >
                     <BrandLogo
@@ -866,7 +958,7 @@ export const FeedScreen = memo(function FeedScreen({
                       className="h-[18px] w-auto shrink-0 transition-transform duration-200 group-hover:scale-105 active:scale-95"
                     />
                     <span className="truncate font-display text-[13px] sm:text-[13.5px] font-normal tracking-[0.03em] text-paper-muted group-hover:text-paper transition-colors leading-none pb-[1px]">
-                      更大的世界，更好的判断
+                      {brandTagline}
                     </span>
                     <span className="sr-only">有所闻</span>
                   </button>
@@ -879,7 +971,7 @@ export const FeedScreen = memo(function FeedScreen({
                       className="h-[18px] w-auto shrink-0"
                     />
                     <span className="truncate font-display text-[13px] sm:text-[13.5px] font-normal tracking-[0.03em] text-paper-muted leading-none pb-[1px]">
-                      更大的世界，更好的判断
+                      {brandTagline}
                     </span>
                     <span className="sr-only">有所闻</span>
                   </div>
@@ -895,7 +987,7 @@ export const FeedScreen = memo(function FeedScreen({
               </div>
             ) : (
               <div className="flex min-w-0 items-center gap-2">
-                <h1 className="shrink-0 font-display text-[19px] sm:text-[20px] leading-tight text-paper md:text-[20px] lg:text-[22px]">
+                <h1 className="min-w-0 truncate font-display text-[19px] sm:text-[20px] leading-tight text-paper md:text-[20px] lg:text-[22px]">
                   {title}
                 </h1>
                 <p className="hidden md:inline-block min-w-0 truncate font-mono text-[11px] lg:text-[11.5px] tracking-[0.12em] text-paper-faint">
@@ -920,6 +1012,8 @@ export const FeedScreen = memo(function FeedScreen({
               />
             )}
 
+            {onOpenWatch && <WatchInboxButton unreadCount={watchUnreadCount} onOpen={onOpenWatch} />}
+
             {onOpenLocalSearch && (
               <button
                 type="button"
@@ -936,7 +1030,7 @@ export const FeedScreen = memo(function FeedScreen({
               onClick={() => void onRefresh()}
               aria-label="刷新"
               className={`relative h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-transparent hover:border-haze/60 hover:bg-ink-raised/50 text-paper-muted transition-all hover:text-paper active:scale-95 lg:h-8 lg:w-auto lg:rounded-lg lg:border-haze/70 lg:bg-ink-raised/50 lg:px-2.5 lg:hover:border-paper-faint/30 lg:hover:bg-ink-raised ${
-                isBrandedHome ? 'hidden lg:flex' : 'flex'
+                isBrandedHome && !sidebarChrome ? 'hidden lg:flex' : 'flex'
               }`}
             >
               <RotateCw
@@ -953,12 +1047,14 @@ export const FeedScreen = memo(function FeedScreen({
                 aria-hidden
               />
             </button>
+            {/* 侧边栏模式下底栏隐藏、双击刷新随之消失，顶栏补回显式刷新入口 */}
           </div>
         </div>
 
-        {categoryId && categories && categories.length > 0 && onCategoryChange && (
+        {categoryId && categories && categories.length > 0 && onCategoryChange && !sidebarChrome && (
           <div className="mt-1 lg:hidden" data-tour="category-rail">
             <CategoryRail
+              ref={categoryRailGestureRef}
               categories={categories}
               activeId={categoryId}
               onChange={onCategoryChange}
@@ -973,7 +1069,7 @@ export const FeedScreen = memo(function FeedScreen({
           </div>
         )}
 
-        {availableSources && availableSources.length > 0 && onSelectSource && (
+        {availableSources && availableSources.length > 0 && onSelectSource && !sidebarChrome && (
           <div className="mt-1 lg:mt-1.5">
             <SourceFilterChips
               sources={availableSources}
@@ -1043,15 +1139,14 @@ export const FeedScreen = memo(function FeedScreen({
           className="relative h-full w-full"
           style={{ touchAction: swipeEnabled ? 'pan-y' : undefined }}
         >
-          {/*
-            三页均 absolute inset-0：布局盒始终在裁剪视口内，各自 translate 跟手。
-            按手势方向单向挂载邻页视图（向右滑挂载上一分类，向左滑挂载下一分类），消除不可见反方向的 DOM 与图片开销。
-          */}
-          {swipeEnabled && dragX > 0 && prevCategory && (
+          {/* 预先准备两侧各 8 条邻页预览。拖动期间只更新合成层，不再挂载 React 子树。 */}
+          {swipeEnabled && prevCategory && (
             <div
+              data-swipe-layer="prev"
               className="pointer-events-none absolute inset-0 overflow-hidden bg-ink"
               style={{
-                transform: `translate3d(calc(${dragX}px - 100%), 0, 0)`,
+                transform: 'translate3d(-100%, 0, 0)',
+                visibility: 'hidden',
                 transition: swipeTransition,
                 backfaceVisibility: 'hidden',
               }}
@@ -1072,6 +1167,7 @@ export const FeedScreen = memo(function FeedScreen({
 
           {swipeEnabled ? (
             <div
+              data-swipe-layer="current"
               className="absolute inset-0"
               style={{
                 // 静止时不要让纵向滚动容器常驻合成层；Android WebView 在触摸
@@ -1091,11 +1187,13 @@ export const FeedScreen = memo(function FeedScreen({
             listScroller
           )}
 
-          {swipeEnabled && dragX < 0 && nextCategory && (
+          {swipeEnabled && nextCategory && (
             <div
+              data-swipe-layer="next"
               className="pointer-events-none absolute inset-0 overflow-hidden bg-ink"
               style={{
-                transform: `translate3d(calc(${dragX}px + 100%), 0, 0)`,
+                transform: 'translate3d(100%, 0, 0)',
+                visibility: 'hidden',
                 transition: swipeTransition,
                 backfaceVisibility: 'hidden',
               }}
@@ -1115,6 +1213,27 @@ export const FeedScreen = memo(function FeedScreen({
           )}
         </div>
       </div>
+
+      {articleMenu && (
+        <ContextActionMenu
+          open
+          anchor={articleMenu.anchor}
+          title={articleMenu.article.sourceName || articleMenu.article.sourceId}
+          caption={`隐藏后，「${activeCategory?.label ?? '当前分类'}」将不再拉取该信源的文章`}
+          actions={[
+            {
+              id: 'hide-source',
+              label: `隐藏信源「${articleMenu.article.sourceName || '该信源'}」`,
+              icon: EyeOff,
+              onSelect: () => {
+                onRemoveSource?.(articleMenu.article.sourceId)
+                setArticleMenu(null)
+              },
+            },
+          ]}
+          onClose={() => setArticleMenu(null)}
+        />
+      )}
     </section>
   )
 })

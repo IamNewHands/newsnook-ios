@@ -75,6 +75,9 @@ cloud/.env.*
 # 真机验收清单与逐轮实测记录：只留本地，不进仓库
 docs/local/
 
+# 临时工作区（见工作区 AGENTS.md）：任务结束整体删除
+_scratch/
+
 .coding-tools/
 
 evidence
@@ -89,3 +92,5 @@ docs/screenshots/_*
 .gemini/
 
 shots/
+
+*.apk
