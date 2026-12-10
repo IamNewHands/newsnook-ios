@@ -390,6 +390,7 @@ function recordsFromProjection(state: LocalRuntimeState): SyncRecord[] {
     sourceSectionCollapsed: true,
     wifiOnlyAutoLoadMedia: true,
     prestore: { enabled: true, perSourceLimit: 20 },
+    ui: { fontFamily: 'kaiti', scale: 1.2, weight: 'bold', floatReaderNav: false },
   })
 
   const remote = baseState()
@@ -402,6 +403,11 @@ function recordsFromProjection(state: LocalRuntimeState): SyncRecord[] {
   assert.equal(merged.prefs.sourceSectionCollapsed, true, '信源区折叠态是设备本地设置')
   assert.equal(merged.prefs.wifiOnlyAutoLoadMedia, true)
   assert.equal(merged.prefs.prestore.perSourceLimit, 20)
+  assert.deepEqual(
+    merged.prefs.ui,
+    { fontFamily: 'kaiti', scale: 1.2, weight: 'bold', floatReaderNav: false },
+    '界面字体与字重是设备本地设置',
+  )
 }
 
 {
