@@ -1,4 +1,6 @@
-# NewsNook · 有所闻
+**中文** | [English](README.en.md)
+
+# NewsNook（有所闻）
 
 <p align="center">
   <img src="public/logo-light.svg" alt="NewsNook Logo" width="100" height="100" />
@@ -10,11 +12,15 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.9.3--beta.1-blue.svg?style=flat-square" alt="Version" />
-  <img src="https://img.shields.io/badge/license-AGPL--3.0--or--later-green.svg?style=flat-square" alt="License" />
-  <img src="https://img.shields.io/badge/platform-Android%20%7C%20Web-orange.svg?style=flat-square" alt="Platform" />
+  <a href="./LICENSE"><img alt="License" src="https://img.shields.io/github/license/t59688/newsnook?style=flat-square"></a>
+  <a href="https://github.com/t59688/newsnook/issues"><img alt="GitHub Issues" src="https://img.shields.io/github/issues/t59688/newsnook?style=flat-square"></a>
+  <img alt="Android" src="https://img.shields.io/badge/platform-Android-3DDC84?style=flat-square&logo=android&logoColor=white">
+  <img alt="iOS" src="https://img.shields.io/badge/platform-iOS-000000?style=flat-square&logo=apple&logoColor=white">
+  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.x-3178C6?style=flat-square&logo=typescript&logoColor=white">
   <img src="https://img.shields.io/badge/React-19-61dafb.svg?style=flat-square" alt="React 19" />
   <img src="https://img.shields.io/badge/Capacitor-8-119EFF.svg?style=flat-square" alt="Capacitor 8" />
   <img src="https://img.shields.io/badge/TailwindCSS-v4-38bdf8.svg?style=flat-square" alt="Tailwind CSS v4" />
+  <img alt="PRs Welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen?style=flat-square">
 </p>
 
 <p align="center">
@@ -25,6 +31,53 @@
   <a href="#架构">架构</a> ·
   <a href="#贡献">贡献</a>
 </p>
+
+---
+
+> **本仓库是 iOS 移植分支**
+>
+> 上游 [t59688/newsnook](https://github.com/t59688/newsnook) 是 Android 客户端。本仓库在其基础上叠加 iOS 层，
+> 并用 GitHub Actions 云编译**未签名 IPA**：
+>
+> - **下载**：[`NewsNook-unsigned.ipa`](https://github.com/IamNewHands/newsnook-ios/releases/latest/download/NewsNook-unsigned.ipa)
+>   —— 这个地址固定不变，永远指向最新一次构建
+> - **安装**：下载 IPA 后用 SideStore / LiveContainer / SideInstaller 以你自己的 Apple ID 本地签名（产物不含任何证书，也不需要你提供证书）
+> - **确认装的是哪一版**：「我的 → 关于」的副标题显示 `构建 <run>-<短SHA>`，例如 `36-8d141d1`
+> - **翻译开箱可用**：Google / Microsoft 免密钥通道不用填任何 Key，iOS 18 及以上还有系统内置的离线翻译；正文顶栏可直接切换翻译通道
+> - **编译与自动化**：[`docs/ios-build.md`](./docs/ios-build.md)
+> - **自动跟版**：每天检查上游**稳定版** tag，发现新版本就重贴 iOS 层、构建 IPA、发布 Release
+> - **Release 只有一条**：tag 固定 `ios-latest`，资产固定 `NewsNook-unsigned.ipa`，每次构建就地覆盖，不再按上游版本堆 tag
+> - **分支约定**：`main` = 上游稳定版代码 + iOS 层（只快进）；`ios-layer` 是重贴补丁用的内部单提交分支
+> - **与上游的差异**：见 [`docs/ios-build.md` 的「iOS 功能边界」](./docs/ios-build.md#ios-功能边界)（本地翻译引擎、应用内更新、投屏与媒体嗅探等）
+
+## NewsNook 是什么
+
+NewsNook（有所闻）不是单一的 RSS 阅读应用，也不是传统的新闻客户端。
+
+它希望成为一个**属于用户自己的信息入口**：安装后即可阅读内置新闻与专题，也可以继续加入自己的 RSS / Atom / JSON Feed，接入可识别的 Web / CMS 目录站点，并通过独立站点工作区使用知乎等内容社区。
+
+这些不同来源最终汇入同一套阅读能力：全文阅读、图片与视频、翻译、AI 速读、稍后读、历史、本地搜索、离线缓存、分享与可选同步。
+
+> NewsNook 不生产、不托管新闻正文，也不以广告、云端画像或停留时长驱动内容分发。  
+> 你决定看什么，应用负责把内容整理好、读顺、保存到自己的设备里。
+
+### 一眼看懂
+
+| 能力 | NewsNook |
+| --- | --- |
+| 安装后直接阅读 | 内置新闻源、主题分类与场景预设 |
+| 自建订阅 | RSS 2.0 / Atom / RDF / JSON Feed / OPML |
+| Web 站点 | 通用目录抽取与框架识别 |
+| CMS | MacCMS、WordPress、Hugo、Hexo、Ghost 等 |
+| 独立站点工作区 | 当前包含知乎工作区 |
+| 正文 | 站内全文、Readability 与站点定制抽取 |
+| 多媒体 | 图片、音频、Progressive / HLS / DASH、自定义播放器 |
+| 投屏 | DLNA |
+| 翻译 | 云端翻译、AI 翻译、免密钥通道、系统离线翻译（iOS 18+）、Android 本地翻译、Bergamot |
+| AI | OpenAI-compatible Provider、AI 速读 |
+| 本地能力 | 稍后读、历史、搜索、推荐、缓存、阅读位置 |
+| 同步 | 可选账号，仅同步配置域；阅读数据保持本地 |
+| 平台 | Android（上游）· iOS（本仓库） |
 
 ---
 
@@ -231,6 +284,16 @@
   - 系统基于 WCAG 对比度算法自动推导安全文字色、次要色、边框及浮层背景，避免低对比度辨识问题。
 - **细粒度阅读排版**：支持正文字号、字体系列、行高、段间距与首行缩进多档微调。
 
+**免密钥通道**：Google 与 Microsoft 的 API Key 留空时，走浏览器内置翻译所用的同一批端点（`translate.googleapis.com` 与 Edge 的 `translatetext`），无需注册、开箱可用；填入自己的 Key 则自动改走官方接口。这两个端点由厂商提供给自家浏览器，没有公开 SLA，可能限速或随时变更。
+
+本地能力：
+
+- Android ML Kit
+- Bergamot Translator
+- iOS 18 及以上：系统内置翻译（`Translation` 框架，语言包由系统下载与管理，装好后完全离线）
+
+正文支持仅译文与原文 + 译文对照两种主要阅读方式。**翻译通道可以在正文顶栏直接切换**，不必回到设置页；同一个段落里的文本始终整批翻译，不会出现「半段译文 + 半段原文」。
+
 <p align="center">
   <img src="docs/screenshots/appearance.jpg" alt="外观配色与明暗方案" width="46%" />
   &nbsp;
@@ -272,7 +335,22 @@
 
 ## 安装
 
-### Android 客户端
+### iOS
+
+本仓库提供**未签名 IPA**，用你自己的 Apple ID 在设备端本地签名安装：
+
+1. 下载 [**`NewsNook-unsigned.ipa`**](https://github.com/IamNewHands/newsnook-ios/releases/latest/download/NewsNook-unsigned.ipa)（固定地址，永远是最新构建；也可以到 [Releases](https://github.com/IamNewHands/newsnook-ios/releases) 页面下载）。
+2. 用 SideStore / LiveContainer / SideInstaller 等工具签名并安装。
+3. 仓库与 Release 里不含任何证书或描述文件，也不需要你提供 Apple ID。
+
+装好后到「我的 → 关于」核对副标题里的 `构建 <run>-<短SHA>`，就能确认装的是哪一次构建
+（`CFBundleShortVersionString` 跟随上游版本，不随每次构建变化）。
+
+最低系统要求 iOS 15.0。**系统内置离线翻译需要 iOS 18 及以上**，低于 18 时该选项不会出现，其余功能不受影响。
+
+云编译、自动跟版与分支约定见 [iOS 编译说明](./docs/ios-build.md)。
+
+### Android
 
 前往 [GitHub Releases](https://github.com/t59688/newsnook/releases) 下载最新版本安装包。NewsNook 提供两个主要变体分支，**包名与签名完全相同**，可随时互相覆盖安装或在应用内一键切换：
 
@@ -309,6 +387,17 @@ cp .env.example .env
 
 ## 开发
 
+### 技术栈
+
+- React 19
+- TypeScript
+- Vite
+- Capacitor 8
+- Android
+- iOS（Capacitor 8 + Swift Package Manager，不使用 CocoaPods）
+- Tailwind CSS
+- Mozilla Readability
+
 ### 环境准备
 
 - **Node.js**：22.0.0 或更高版本
@@ -316,13 +405,14 @@ cp .env.example .env
 - **Android 构建依赖**（仅打包 Android 原生客户端时需要）：
   - Android SDK (API 36, Build Tools 36)
   - JDK 21 (推荐使用 Android Studio 内置 JBR)
+- **iOS 构建依赖**（仅打包 iOS 原生客户端时需要）：macOS 与 Xcode（云编译可免本地 Mac）
 
 ### 快速上手
 
 ```bash
 # 1. 克隆仓库
-git clone https://github.com/t59688/newsnook.git
-cd newsnook
+git clone https://github.com/IamNewHands/newsnook-ios.git
+cd newsnook-ios
 
 # 2. 安装项目依赖
 npm install
@@ -350,6 +440,21 @@ npm run dev
 | `npm run cloud:migrate` | 运行云端同步服务的数据库迁移 |
 | `npm run cloud:build` | 编译云端 Fastify 同步服务 |
 
+### iOS
+
+iOS 不需要本地 Mac 也能出包：推送 `main` 后手动触发 `iOS Build` workflow（或由 `iOS Sync` 在检测到上游新稳定版后自动调用），
+云端产出**未签名 IPA**并作为 Release 资产发布。
+
+~~~bash
+# 云端构建：Actions → iOS Build → Run workflow
+# 产物：NewsNook-unsigned.ipa（就地覆盖到 ios-latest 那条 Release）
+
+# 本地只跑前端检查
+npm run test:translation      # 翻译链路（含免密钥通道与段落切分）
+npm run test:apple-translation # iOS 系统翻译插件的 TS 侧契约
+~~~
+
+有 Mac 时用 `npx cap sync ios && npx cap open ios` 打开 Xcode 工程。完整说明见 [iOS 编译说明](./docs/ios-build.md)。
 ### 核心自动化测试
 
 针对解析、翻译、同步与安全关键逻辑，项目提供了丰富的测试套件：
@@ -425,6 +530,85 @@ flowchart TD
    - 敏感密钥（第三方 API Key、代理账密）在 Android 端强制存放于系统 Keystore 加密的 `SecureStore` 中，日志永不打印明文 Secret。
    - 独立工作区（浏览器会话、知乎、Linux.do）的会话、草稿与私信全部由独立的 IndexedDB 隔离持久化，严禁回写或污染主信息流。
 
+### 代码结构
+
+~~~text
+newsnook/
+├─ src/
+│  ├─ components/          通用 UI 与播放器组件
+│  ├─ features/            独立业务能力
+│  │  ├─ zhihu/            知乎工作区
+│  │  ├─ mediaSniffer/     媒体发现
+│  │  ├─ frameworkDetect/  CMS / 框架识别
+│  │  ├─ catalogEngine/    Web Catalog 提取
+│  │  ├─ translation/      翻译
+│  │  ├─ sync/             同步
+│  │  └─ ...
+│  ├─ lib/                 Feed、正文、缓存、分享等基础能力
+│  ├─ screens/             页面级 UI
+│  └─ sources/             Source / Category / Preset 注册与偏好
+├─ android/                Capacitor Android 工程
+├─ ios/                    Capacitor iOS 工程（Xcode + SPM，iOS 层新增）
+├─ cloud/                  可选账号与配置同步服务
+├─ functions/              边缘函数 / Web 能力
+├─ scripts/                测试、构建和维护脚本
+└─ docs/                   设计、架构和开发文档
+~~~
+
+更完整的模块边界、数据流和状态模型见 [架构文档](./docs/architecture.md)。
+
+---
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [用户指南](./docs/user-guide.md) | 面向使用者的功能说明 |
+| [架构](./docs/architecture.md) | 应用分层、数据流、状态模型 |
+| [新闻源](./docs/news-sources.md) | 内置来源与解析说明 |
+| [iOS 编译](./docs/ios-build.md) | iOS 层、云编译 IPA、自动跟版、实现取舍与功能边界 |
+| [Android 构建](./docs/android-build.md) | Android 环境、签名、调试与发版 |
+| [Cloud 部署](./docs/cloud-deploy.md) | 可选同步服务 |
+| [本地推荐](./docs/local-recommend.md) | 本地推荐算法与隐私边界 |
+| [媒体嗅探](./docs/sniffer.md) | 媒体发现、播放器与能力边界 |
+| [知乎协议](./docs/zhihu-protocol.md) | 知乎能力矩阵与验证状态 |
+| [与 FreshRSS 的差异](./docs/vs-freshrss.md) | 产品定位比较 |
+| [安全策略](./SECURITY.md) | 安全问题报告方式 |
+| [贡献指南](./CONTRIBUTING.md) | 开发与提交约定 |
+| [法律与声明](./docs/legal.md) | 第三方内容、责任与许可说明 |
+
+---
+
+## NewsNook 不是什么
+
+为了避免误解，以下并不是项目目标：
+
+- 不是第三方内容的镜像站或托管平台
+- 不是靠广告和用户画像运营的信息流产品
+- 不是用于绕过付费、登录、DRM 或地区限制的工具
+- 不是保证任意网站永远可解析的通用爬虫
+- 不是必须部署服务端才能使用的阅读应用
+- 不是只支持 RSS 的传统订阅器
+
+NewsNook 更像一层位于“信息来源”和“用户阅读”之间的个人阅读基础设施。
+
+---
+
+## 项目状态
+
+NewsNook 仍在持续演进。
+
+由于大量能力直接依赖第三方公开接口、Feed、网页结构或 WebView 行为，上游变化可能造成某个来源或站点功能暂时失效。项目会通过解析器、能力探测、缓存和降级路径尽量隔离单点故障，但不会对第三方长期可用性作保证。
+
+如果你发现某个来源失效，请提交 Issue，并尽量附上：
+
+- NewsNook 版本（iOS：关于页里的 `构建 <run>-<短SHA>`；Android：上游 tag）
+- 平台、系统版本与设备型号（Android 版本 / iOS 版本 + 机型）
+- 来源 / 站点名称
+- 文章或页面 URL
+- 截图或日志
+- 可复现步骤
+
 ---
 
 ## 贡献
@@ -440,6 +624,7 @@ flowchart TD
 - 📱 针对特定墨水屏设备的刷新、翻页或高对比度无障碍适配。
 - 🎨 提交典雅、具有设计美感的新阅读配色方案。
 - ⚡ 性能优化、崩溃防护与多端 WebView 兼容性提升。
+- 📱 iOS 端适配与自签安装体验改进。
 
 ### 提交流程
 
