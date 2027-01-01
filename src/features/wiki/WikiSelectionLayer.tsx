@@ -17,7 +17,7 @@ interface SelectionInfo { text: string; x: number; y: number }
 type View = 'peek' | 'article' | 'settings' | 'search'
 
 const READING_SURFACE = '.reader-prose, .linuxdo-post-prose, .zhihu-prose, .reader-content, .article-body, .post-body, .topic-body, .markdown-body, .cooked'
-export function WikiSelectionLayer() {
+export function WikiSelectionLayer({ settingsRequest = 0 }: { settingsRequest?: number } = {}) {
   const [settings, setSettings] = useState<WikiSettings>(loadWikiSettings)
   const [selected, setSelected] = useState<SelectionInfo | null>(null)
   const [view, setView] = useState<View>('peek')
@@ -144,6 +144,7 @@ export function WikiSelectionLayer() {
     const exists = readWikiLibrary('bookmarks').some(item => wikiEntryIdentity(item) === wikiEntryIdentity(value))
     setBookmarks(exists ? removeWikiBookmark(value) : rememberWikiEntry(value, 'bookmarks'))
   }
+  const handledSettingsRequest = useRef(0)
   useEffect(() => {
     function openSettings() {
       setSelected({ text: '', x: 0, y: 0 })
@@ -151,9 +152,13 @@ export function WikiSelectionLayer() {
       setExpanded(false)
       setView('settings')
     }
+    if (settingsRequest > 0 && settingsRequest !== handledSettingsRequest.current) {
+      handledSettingsRequest.current = settingsRequest
+      openSettings()
+    }
     window.addEventListener('newsnook:open-wiki-settings', openSettings)
     return () => window.removeEventListener('newsnook:open-wiki-settings', openSettings)
-  }, [])
+  }, [settingsRequest])
   useEffect(() => {
     const timers = new Set<number>()
     const clearTimers = () => {
@@ -335,7 +340,7 @@ export function WikiSelectionLayer() {
             onClick={() => void lookup(selected.text)}
             title={`在百科中查找“${selected.text}”`}
           >
-            <BookOpen size={14} className="shrink-0 text-cinnabar-soft" />
+            <BookOpen size={14} className="shrink-0 text-cinnabar-fg" />
             <span>百科</span>
           </button>
           <div className="wiki-popover-divider" aria-hidden="true" />
@@ -485,7 +490,7 @@ export function WikiSelectionLayer() {
                               }}
                             >
                               <span>{provider.name}</span>
-                              {active && <Check size={14} className="text-cinnabar shrink-0" />}
+                              {active && <Check size={14} className="text-cinnabar-fg shrink-0" />}
                             </button>
                           )
                         })}
@@ -704,7 +709,7 @@ export function WikiSelectionLayer() {
                                   }}
                                 >
                                   <span>{provider.name}</span>
-                                  {active && <Check size={14} className="text-cinnabar shrink-0" />}
+                                  {active && <Check size={14} className="text-cinnabar-fg shrink-0" />}
                                 </button>
                               )
                             })}

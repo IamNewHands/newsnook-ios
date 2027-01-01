@@ -1,3 +1,4 @@
+import { startVisiblePoll } from '../lib/visiblePoll'
 import { useEffect, useState } from 'react'
 import {
   Cast,
@@ -46,7 +47,6 @@ export function DlnaCastBanner() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         void restoreActiveDlnaCast()
-        void refreshActiveDlnaCast()
       }
     }
     document.addEventListener('visibilitychange', onVisibility)
@@ -55,9 +55,7 @@ export function DlnaCastBanner() {
 
   useEffect(() => {
     if (!session) return
-    void refreshActiveDlnaCast()
-    const timer = window.setInterval(() => void refreshActiveDlnaCast(), 1500)
-    return () => window.clearInterval(timer)
+    return startVisiblePoll(refreshActiveDlnaCast, 1500)
   }, [session?.id])
 
   useEffect(() => {
@@ -111,7 +109,7 @@ export function DlnaCastBanner() {
           onClick={() => setOpen(true)}
           className="flex min-w-0 items-center gap-2.5 rounded-full py-1.5 pl-2 pr-2 text-left active:bg-paper/5"
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-cinnabar/15 text-cinnabar-soft">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-cinnabar/15 text-cinnabar-fg">
             <Cast size={14} strokeWidth={2.2} />
           </span>
           <span className="min-w-0">
@@ -186,7 +184,7 @@ export function DlnaCastBanner() {
               </div>
 
               {error && (
-                <div className="mb-3 rounded-xl border border-cinnabar/30 bg-cinnabar/10 px-3 py-2 text-[12px] leading-relaxed text-cinnabar-soft">
+                <div className="mb-3 rounded-xl border border-cinnabar/30 bg-cinnabar/10 px-3 py-2 text-[12px] leading-relaxed text-cinnabar-fg">
                   {error}
                 </div>
               )}

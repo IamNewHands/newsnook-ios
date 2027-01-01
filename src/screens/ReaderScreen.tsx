@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { ArrowLeft, BookmarkCheck, BookmarkPlus, ChevronDown, Globe, Languages, LoaderCircle, MessageSquare, MoreHorizontal, RefreshCw, ScrollText, Volume2, X } from 'lucide-react'
+import { ArrowLeft, BookmarkCheck, BookmarkPlus, ChevronDown, Globe, Languages, LoaderCircle, LockKeyhole, MessageSquare, MoreHorizontal, RefreshCw, ScrollText, Volume2, X } from 'lucide-react'
 
 import { AiSpeedReadPanel } from '../components/AiSpeedReadPanel'
 import { ImageLightbox } from '../components/ImageLightbox'
@@ -61,9 +61,9 @@ import {
   usableShareTitle,
   withResolvedShareTitle,
 } from '../lib/shareLink'
-import { resolveArticleBody, pageUserAgentForArticle, type BodySource } from '../lib/resolveBody'
+import { resolveArticleBody, pageUserAgentForArticle, type BodySource, type PublisherPreviewSource } from '../lib/resolveBody'
 import { articleCoverUrl } from '../lib/articleAudio'
-import { isExcerptUpgrade, shouldRecheckCachedExcerpt, shouldReplaceCachedBody } from '../lib/feedBodyEvidence'
+import { isCachedExcerptSource, isExcerptUpgrade, isPublisherPreviewSource, shouldRecheckCachedExcerpt, shouldReplaceCachedBody } from '../lib/feedBodyEvidence'
 import { shouldRenderStandaloneCover } from '../lib/articlePreview'
 import { articleRelativeTime } from '../lib/time'
 import { extractEmbeddedVideoPageUrl } from '../lib/videoArticle'
@@ -105,7 +105,7 @@ interface Props {
   article: Article
   saved: boolean
   onClose: () => void
-  onToggleLater: (article: Article) => void
+  onToggleLater: (article: Article) => boolean | void
   onCacheChange: (article?: Article) => void
   /** 返回 true 表示已消费系统返回（例如关闭大图），供 App 回退栈使用 */
   overlayCloserRef?: MutableRefObject<(() => boolean) | null>
@@ -136,6 +136,36 @@ interface Props {
 }
 
 type LoadState = 'loading' | 'ready' | 'error'
+
+const BODY_SOURCE_LABELS: Record<BodySource, string> = {
+  feed: '来自订阅源正文',
+  'feed-excerpt': '来自订阅源 · 完整性未确认',
+  'publisher-preview': '原站预览',
+  'publisher-login-preview': '原站预览',
+  'publisher-paid-preview': '原站预览',
+  readability: '来自原站网页',
+  netease: '来自网易正文接口',
+  video: '视频报道 · 应用内播放',
+  blocked: '原站正文不可读取 · 仅摘要',
+}
+
+const PUBLISHER_ACCESS_COPY: Record<PublisherPreviewSource, { title: string; description: string; action: string }> = {
+  'publisher-preview': {
+    title: '原站限制阅读',
+    description: '公开预览到此结束。请前往原站查看阅读条件。',
+    action: '前往原站继续阅读',
+  },
+  'publisher-login-preview': {
+    title: '登录后继续阅读',
+    description: '公开预览到此结束。请登录原站，按账号权限继续阅读。',
+    action: '前往原站登录',
+  },
+  'publisher-paid-preview': {
+    title: '订阅或付费后阅读',
+    description: '公开预览到此结束。后续内容需在原站订阅或购买。',
+    action: '查看原站订阅方式',
+  },
+}
 
 export function ReaderScreen({
   article,
@@ -664,7 +694,7 @@ export function ReaderScreen({
     setError(null)
 
     /** 分享深链的标题是占位符；缓存里若存过真标题，命中时直接顶上，不必等联网 */
-    const restoreTitle = (cachedArticle?: Article) => {
+    const restoreTitle = (cachedArticle?: Article | null) => {
       if (!isPendingShareTitle(article.title)) return
       setResolvedTitle(usableShareTitle(cachedArticle?.title))
     }
@@ -675,12 +705,12 @@ export function ReaderScreen({
       if (cached && !shouldReplaceCachedBody(article, cached)) {
         setHtml(cached.html)
         setBodySource(cached.bodySource)
-        setExcerptSavedAt(cached.bodySource === 'feed-excerpt' ? cached.savedAt : null)
+        setExcerptSavedAt(isCachedExcerptSource(cached.bodySource) ? cached.savedAt : null)
         setFromCache(true)
         setLoadState('ready')
         setLocalBodyRestoredFor(article.id)
         restoreTitle(cached.article)
-        if (!cached.article) {
+        if (cached.article === undefined) {
           saveCachedBody(article, {
             html: cached.html,
             bodySource: cached.bodySource,
@@ -728,7 +758,7 @@ export function ReaderScreen({
           if (controller.signal.aborted) return
           setHtml(resolved.contentHtml)
           setBodySource(resolved.bodySource)
-          setExcerptSavedAt(resolved.bodySource === 'feed-excerpt' ? Date.now() : null)
+          setExcerptSavedAt(isCachedExcerptSource(resolved.bodySource) ? Date.now() : null)
           setResolvedOriginUrl(resolved.resolvedOriginUrl)
           setResolvedTitle(resolved.title)
           setLoadState('ready')
@@ -757,13 +787,13 @@ export function ReaderScreen({
         if (prestored && !shouldReplaceCachedBody(article, prestored)) {
           setHtml(prestored.html)
           setBodySource(prestored.bodySource)
-          setExcerptSavedAt(prestored.bodySource === 'feed-excerpt' ? prestored.savedAt : null)
+          setExcerptSavedAt(isCachedExcerptSource(prestored.bodySource) ? prestored.savedAt : null)
           setFromCache(true)
           setLoadState('ready')
           setLocalBodyRestoredFor(article.id)
           restoreTitle(prestored.article)
           const previewArticle = withArticlePreviewImage(withResolvedShareTitle(article, prestored.article.title), prestored.html, prestored.article.image)
-          if (prestored.bodySource !== 'feed-excerpt') {
+          if (!isCachedExcerptSource(prestored.bodySource)) {
             saveCachedBody(previewArticle, { html: prestored.html, bodySource: prestored.bodySource })
           }
           onCacheChange(previewArticle)
@@ -797,7 +827,7 @@ export function ReaderScreen({
     lastConnectionTypeRef.current = connectionType
   }, [connectionType])
   useEffect(() => {
-    if (retryToken !== 0 || loadState !== 'ready' || bodySource !== 'feed-excerpt' ||
+    if (retryToken !== 0 || loadState !== 'ready' || !isCachedExcerptSource(bodySource) ||
         excerptSavedAt === null || connectionType === 'none' ||
         (typeof navigator !== 'undefined' && navigator.onLine === false)) return
     const now = Date.now()
@@ -806,10 +836,21 @@ export function ReaderScreen({
     if (previous?.id === article.id && now - previous.at < 2 * 60_000) return
     excerptAttemptRef.current = { id: article.id, at: now }
     const controller = new AbortController()
-    void resolveArticleBody(article, controller.signal, customSources).then((resolved) => {
-      if (controller.signal.aborted || !isExcerptUpgrade(html, resolved)) return
+    const publisherPreview = isPublisherPreviewSource(bodySource)
+    void resolveArticleBody(article, controller.signal, customSources, undefined, { directPublisherOnly: publisherPreview }).then((resolved) => {
+      if (controller.signal.aborted) return
       const newer = loadCachedBody(article.id)
-      if (newer && newer.bodySource !== 'feed-excerpt') return
+      if (newer && (newer.bodySource !== bodySource || newer.html !== html)) return
+      if (!isExcerptUpgrade(html, resolved, publisherPreview)) {
+        // Record a successful public check without replacing the readable copy
+        // or touching a durable offline snapshot. Failures can still be retried.
+        if (publisherPreview && isPublisherPreviewSource(resolved.bodySource)) {
+          saveCachedBody(newer?.article ?? article, { html, bodySource: resolved.bodySource })
+          setBodySource(resolved.bodySource)
+          setExcerptSavedAt(Date.now())
+        }
+        return
+      }
       const updated = withArticlePreviewImage(withResolvedShareTitle(article, resolved.title), resolved.contentHtml, resolved.image)
       saveCachedBody(updated, { html: resolved.contentHtml, bodySource: resolved.bodySource })
       setHtml(resolved.contentHtml)
@@ -852,12 +893,11 @@ export function ReaderScreen({
     return () => clearTimeout(timer)
   }, [article.contentType, article.videoUrl, html, loadState])
   const coverUrl = articleCoverUrl(article.image)
-  // The feed might already include the metadata cover as its first image.
-  // Only suppress that duplicate; non-feed article covers keep their styling.
+  // Any source can promote an inline image to the list cover. Keep the
+  // editorial image and its caption, regardless of how the body was loaded.
   const showStandaloneCover = useMemo(
-    () => Boolean(coverUrl && (!['feed', 'feed-excerpt'].includes(bodySource || '') ||
-      shouldRenderStandaloneCover(article.image, html, article.originUrl))),
-    [coverUrl, bodySource, article.image, article.originUrl, html],
+    () => loadState === 'ready' && shouldRenderStandaloneCover(coverUrl, html, article.originUrl),
+    [loadState, coverUrl, article.originUrl, html],
   )
   const autoLoadMedia = shouldAutoLoadMedia({
     wifiOnlyAutoLoadMedia: Boolean(wifiOnlyAutoLoadMedia),
@@ -919,6 +959,10 @@ export function ReaderScreen({
     () => withResolvedShareTitle(article, resolvedTitle),
     [article, resolvedTitle],
   )
+
+  const handleToggleLater = () => {
+    if (onToggleLater(laterArticle) === false) showToast('稍后读未能更新，请检查存储或从备份恢复。')
+  }
 
   const readAloudDocument = useMemo(
     () =>
@@ -1224,24 +1268,9 @@ export function ReaderScreen({
       onDeferredPhase,
     },
   )
-  const sourceHint = useMemo(() => {
-    const origin =
-      bodySource === 'feed'
-        ? '来自订阅源正文'
-        : bodySource === 'feed-excerpt'
-          ? '来自订阅源 · 完整性未确认'
-          : bodySource === 'netease'
-            ? '来自网易正文接口'
-            : bodySource === 'readability'
-              ? '已在应用内抽取原文'
-              : bodySource === 'video'
-                ? '视频报道 · 应用内播放'
-                : bodySource === 'blocked'
-                  ? '原站正文不可读取 · 仅摘要'
-                  : null
-    if (!origin) return null
-    return fromCache ? `${origin} · 离线缓存` : origin
-  }, [bodySource, fromCache])
+  const publisherAccess = isPublisherPreviewSource(bodySource) ? PUBLISHER_ACCESS_COPY[bodySource] : undefined
+  const sourceLabel = bodySource && BODY_SOURCE_LABELS[bodySource]
+  const sourceHint = sourceLabel && fromCache ? `${sourceLabel} · 离线缓存` : sourceLabel
 
   const isBlockedBody = bodySource === 'blocked'
 
@@ -1249,7 +1278,10 @@ export function ReaderScreen({
   const originUrl = resolvedOriginUrl || article.originUrl
 
   const openOriginal = () => {
-    if (originUrl) openContentLink(originUrl, { returnToReader: true })
+    if (originUrl) openContentLink(originUrl, {
+      returnToReader: true,
+      preferSystemBrowser: Boolean(publisherAccess),
+    })
   }
 
   /**
@@ -1565,17 +1597,17 @@ export function ReaderScreen({
                 }`}
               >
                 {translationState === 'loading' ? (
-                  <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-soft" />
+                  <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-fg" />
                 ) : (
                   <Languages
                     size={14}
                     strokeWidth={1.7}
-                    className={showTranslation ? 'text-cinnabar' : 'text-paper-muted'}
+                    className={showTranslation ? 'text-cinnabar-fg' : 'text-paper-muted'}
                   />
                 )}
                 <span
                   className={`font-mono text-[10px] tracking-[0.08em] ${
-                    showTranslation ? 'text-cinnabar-soft font-medium' : 'text-paper-muted'
+                    showTranslation ? 'text-cinnabar-fg font-medium' : 'text-paper-muted'
                   }`}
                 >
                   {translationState === 'loading'
@@ -1595,7 +1627,7 @@ export function ReaderScreen({
                     size={11}
                     strokeWidth={2}
                     className={`text-paper-faint transition-transform duration-200 ${
-                      translationMenuOpen ? 'rotate-180 text-cinnabar-soft' : ''
+                      translationMenuOpen ? 'rotate-180 text-cinnabar-fg' : ''
                     }`}
                   />
                 )}
@@ -1624,17 +1656,17 @@ export function ReaderScreen({
                   className="flex h-9 items-center gap-1 px-1 transition-colors duration-200"
                 >
                   {speedReadState === 'loading' ? (
-                    <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-soft" />
+                    <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-fg" />
                   ) : (
                     <ScrollText
                       size={14}
                       strokeWidth={1.7}
-                      className={speedReadOpen ? 'text-cinnabar' : 'text-paper-muted'}
+                      className={speedReadOpen ? 'text-cinnabar-fg' : 'text-paper-muted'}
                     />
                   )}
                   <span
                     className={`font-mono text-[10px] tracking-[0.08em] ${
-                      speedReadOpen || speedReadState === 'loading' ? 'text-cinnabar-soft' : 'text-paper-muted'
+                      speedReadOpen || speedReadState === 'loading' ? 'text-cinnabar-fg' : 'text-paper-muted'
                     }`}
                   >
                     {speedReadState === 'loading' ? '速读中' : '速读'}
@@ -1650,17 +1682,17 @@ export function ReaderScreen({
                 className="flex h-9 items-center gap-1 px-1 transition-colors duration-200 disabled:opacity-35"
               >
                 {readAloudCurrent && readAloudState === 'loading' ? (
-                  <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-soft" />
+                  <LoaderCircle size={14} strokeWidth={1.7} className="animate-spin text-cinnabar-fg" />
                 ) : (
                   <Volume2
                     size={14}
                     strokeWidth={1.7}
-                    className={readAloudCurrent && readAloudState !== 'idle' ? 'text-cinnabar' : 'text-paper-muted'}
+                    className={readAloudCurrent && readAloudState !== 'idle' ? 'text-cinnabar-fg' : 'text-paper-muted'}
                   />
                 )}
                 <span
                   className={`hidden font-mono text-[10px] tracking-[0.08em] min-[430px]:inline ${
-                    readAloudCurrent && readAloudState !== 'idle' ? 'text-cinnabar-soft' : 'text-paper-muted'
+                    readAloudCurrent && readAloudState !== 'idle' ? 'text-cinnabar-fg' : 'text-paper-muted'
                   }`}
                 >
                   {readAloudCurrent && readAloudState === 'loading'
@@ -1674,17 +1706,17 @@ export function ReaderScreen({
               </button>
               <button
                 type="button"
-                onClick={() => onToggleLater(laterArticle)}
+                onClick={handleToggleLater}
                 aria-pressed={saved}
                 aria-label={saved ? '取消收藏' : '收藏'}
                 className="flex h-9 items-center gap-1 px-1 transition-colors duration-200"
               >
                 {saved ? (
-                  <BookmarkCheck size={14} strokeWidth={1.7} className="text-cinnabar" />
+                  <BookmarkCheck size={14} strokeWidth={1.7} className="text-cinnabar-fg" />
                 ) : (
                   <BookmarkPlus size={14} strokeWidth={1.7} className="text-paper-muted" />
                 )}
-                <span className={`hidden font-mono text-[10px] tracking-[0.08em] min-[390px]:inline ${saved ? 'text-cinnabar-soft' : 'text-paper-muted'}`}>
+                <span className={`hidden font-mono text-[10px] tracking-[0.08em] min-[390px]:inline ${saved ? 'text-cinnabar-fg' : 'text-paper-muted'}`}>
                   {saved ? '已收藏' : '收藏'}
                 </span>
               </button>
@@ -1693,10 +1725,10 @@ export function ReaderScreen({
                   type="button"
                   onClick={() => setCommentsOpen(true)}
                   aria-label={`查看${commentNoun}与评论`}
-                  className="flex h-9 items-center gap-1 px-1 text-paper-muted hover:text-cinnabar transition-colors duration-200"
+                  className="flex h-9 items-center gap-1 px-1 text-paper-muted hover:text-cinnabar-fg transition-colors duration-200"
                 >
-                  <MessageSquare size={14} strokeWidth={1.7} className={commentsOpen ? 'text-cinnabar' : 'text-paper-muted'} />
-                  <span className={`font-mono text-[10px] tracking-[0.08em] ${commentsOpen ? 'text-cinnabar-soft' : 'text-paper-muted'}`}>
+                  <MessageSquare size={14} strokeWidth={1.7} className={commentsOpen ? 'text-cinnabar-fg' : 'text-paper-muted'} />
+                  <span className={`font-mono text-[10px] tracking-[0.08em] ${commentsOpen ? 'text-cinnabar-fg' : 'text-paper-muted'}`}>
                     {commentCount != null && commentCount > 0 ? commentCount : commentNoun}
                   </span>
                 </button>
@@ -1711,7 +1743,7 @@ export function ReaderScreen({
                 <MoreHorizontal
                   size={16}
                   strokeWidth={1.7}
-                  className={moreMenuOpen ? 'text-cinnabar' : 'text-paper-muted'}
+                  className={moreMenuOpen ? 'text-cinnabar-fg' : 'text-paper-muted'}
                 />
               </button>
             </div>
@@ -1754,7 +1786,7 @@ export function ReaderScreen({
             <div ref={contentMeasureRef}>
             {/* 标题在正文抽取期间就已就位，不随加载状态闪烁 */}
             <div className="editorial-reader-heading page-x lg:px-8 pt-4">
-              <span className="flex items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-cinnabar-soft">
+              <span className="flex items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-cinnabar-fg">
                 <span className="h-px w-5 bg-cinnabar" aria-hidden />
                 {articleRelativeTime(article)}
               </span>
@@ -1799,7 +1831,7 @@ export function ReaderScreen({
                 </div>
               )}
               {(showTranslation || translationState === 'loading') && (
-                <p className="mt-2 font-mono text-[9.5px] tracking-[0.1em] text-cinnabar-soft">
+                <p className="mt-2 font-mono text-[9.5px] tracking-[0.1em] text-cinnabar-fg">
                   {translationState === 'loading'
                     ? `${translationProviderLabel(translationPrefs.provider)} 正在翻译正文…`
                     : translationState === 'error'
@@ -1815,7 +1847,7 @@ export function ReaderScreen({
               {translationError && (
                 <div
                   role="alert"
-                  className="mt-3.5 flex items-start justify-between gap-3 rounded-2xl border border-cinnabar/35 bg-cinnabar/10 p-3.5 text-[12px] leading-relaxed text-cinnabar-soft shadow-sm"
+                  className="mt-3.5 flex items-start justify-between gap-3 rounded-2xl border border-cinnabar/35 bg-cinnabar/10 p-3.5 text-[12px] leading-relaxed text-cinnabar-fg shadow-sm"
                 >
                   <div className="min-w-0 flex-1">
                     <p className="break-words font-medium">{translationError}</p>
@@ -1827,7 +1859,7 @@ export function ReaderScreen({
                           setTranslationError('')
                           void toggleTranslation()
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-cinnabar/50 bg-cinnabar/15 px-2.5 py-1 font-mono text-[11px] font-medium text-cinnabar-soft hover:bg-cinnabar/25 active:scale-95 transition-all"
+                        className="inline-flex items-center gap-1 rounded-lg border border-cinnabar/50 bg-cinnabar/15 px-2.5 py-1 font-mono text-[11px] font-medium text-cinnabar-fg hover:bg-cinnabar/25 active:scale-95 transition-all"
                       >
                         <RefreshCw size={11} strokeWidth={2} />
                         重试翻译
@@ -1852,7 +1884,7 @@ export function ReaderScreen({
                     type="button"
                     onClick={() => setTranslationError('')}
                     aria-label="关闭翻译错误提示"
-                    className="shrink-0 -mr-1 -mt-1 rounded-lg p-1 text-cinnabar-soft/70 hover:bg-cinnabar/20 hover:text-cinnabar-soft active:scale-95 transition-all"
+                    className="shrink-0 -mr-1 -mt-1 rounded-lg p-1 text-cinnabar-fg/70 hover:bg-cinnabar/20 hover:text-cinnabar-fg active:scale-95 transition-all"
                   >
                     <X size={15} strokeWidth={2} />
                   </button>
@@ -1948,7 +1980,7 @@ export function ReaderScreen({
                       onClick={() => setRetryToken((value) => value + 1)}
                       className="inline-flex items-center gap-2 rounded-full border border-cinnabar/50 bg-cinnabar/15 px-4 py-2.5 text-[13px] text-paper"
                     >
-                      <RefreshCw size={14} strokeWidth={1.7} className="text-cinnabar-soft" />
+                      <RefreshCw size={14} strokeWidth={1.7} className="text-cinnabar-fg" />
                       重新抽取正文
                     </button>
                     {(resolvedOriginUrl || article.originUrl) && (
@@ -2017,6 +2049,42 @@ export function ReaderScreen({
               {loadState === 'ready' && (
                 <div data-reader-block className="mt-8">
                   <div className="h-px w-full bg-haze" />
+                  {publisherAccess && (
+                    <aside
+                      aria-labelledby="publisher-access-heading"
+                      className="mt-5 rounded-2xl border border-haze bg-ink-raised/80 p-4 text-[13px] leading-relaxed text-paper-muted"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-cinnabar/10 text-cinnabar-fg">
+                          <LockKeyhole size={17} strokeWidth={1.7} aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <h2 id="publisher-access-heading" className="font-semibold text-paper">{publisherAccess.title}</h2>
+                          <p className="mt-1">{publisherAccess.description}</p>
+                        </div>
+                      </div>
+                      {originUrl && (
+                        <button
+                          type="button"
+                          onClick={openOriginal}
+                          className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg border border-haze bg-ink px-3 font-medium text-cinnabar-fg transition-colors hover:border-cinnabar/50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-cinnabar"
+                        >
+                          <Globe size={15} strokeWidth={1.7} aria-hidden="true" />
+                          {publisherAccess.action}
+                        </button>
+                      )}
+                    </aside>
+                  )}
+                  {originUrl && bodySource === 'readability' && (
+                    <button
+                      type="button"
+                      onClick={openOriginal}
+                      className="mt-4 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-cinnabar-fg hover:underline"
+                    >
+                      <Globe size={15} strokeWidth={1.7} aria-hidden="true" />
+                      查看原文
+                    </button>
+                  )}
                   <p className="mt-4 font-mono text-[10px] leading-relaxed text-paper-faint">
                     来源 {article.sourceName}
                     <br />
@@ -2037,11 +2105,11 @@ export function ReaderScreen({
                     className="group flex w-full cursor-pointer items-center justify-between rounded-2xl border border-haze bg-ink-raised/80 p-4.5 transition hover:border-cinnabar/50 hover:bg-ink-raised"
                   >
                     <div className="flex items-center gap-3.5 min-w-0">
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cinnabar/15 text-cinnabar group-hover:bg-cinnabar group-hover:text-white transition">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-cinnabar/15 text-cinnabar-fg group-hover:bg-cinnabar group-hover:text-white transition">
                         <MessageSquare size={20} />
                       </div>
                       <div className="min-w-0 text-left">
-                        <h3 className="text-[14px] font-semibold text-paper group-hover:text-cinnabar transition">
+                        <h3 className="text-[14px] font-semibold text-paper group-hover:text-cinnabar-fg transition">
                           网友精彩{commentNoun}
                         </h3>
                         <p className="mt-0.5 font-mono text-[11px] text-paper-faint truncate">
@@ -2051,7 +2119,7 @@ export function ReaderScreen({
                         </p>
                       </div>
                     </div>
-                    <span className="shrink-0 rounded-full border border-haze bg-ink px-3 py-1.5 font-mono text-[11px] font-medium text-paper-muted group-hover:border-cinnabar/40 group-hover:text-cinnabar transition">
+                    <span className="shrink-0 rounded-full border border-haze bg-ink px-3 py-1.5 font-mono text-[11px] font-medium text-paper-muted group-hover:border-cinnabar/40 group-hover:text-cinnabar-fg transition">
                       展开讨论 →
                     </span>
                   </div>
@@ -2112,7 +2180,7 @@ export function ReaderScreen({
               handleSelectTranslationMode('compare')
             }
           }}
-          onToggleLater={() => onToggleLater(laterArticle)}
+          onToggleLater={handleToggleLater}
           onShare={openShareSheet}
           onBackToList={onClose}
           onOpenSettings={() => {
@@ -2206,7 +2274,7 @@ export function ReaderScreen({
                   forgetReadingPosition(article.id)
                   setResumedPosition(false)
                 }}
-                className="text-cinnabar-soft underline-offset-2 hover:underline"
+                className="text-cinnabar-fg underline-offset-2 hover:underline"
               >
                 回到开头
               </button>
@@ -2255,13 +2323,13 @@ export function ReaderScreen({
             aria-label={`查看${commentNoun}`}
             className="group flex items-center gap-2 rounded-full border border-haze bg-ink/95 px-3.5 py-2 text-paper shadow-xl shadow-black/35 backdrop-blur-md transition hover:scale-105 hover:border-cinnabar/60 active:scale-95"
           >
-            <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-cinnabar/15 text-cinnabar group-hover:bg-cinnabar group-hover:text-white transition">
+            <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-cinnabar/15 text-cinnabar-fg group-hover:bg-cinnabar group-hover:text-white transition">
               <MessageSquare size={13} strokeWidth={2} />
             </div>
             <span className="font-mono text-[12px] font-medium tracking-[0.03em] text-paper">
               {commentCount != null && commentCount > 0 ? (
                 <>
-                  <span className="text-cinnabar font-semibold">{commentCount}</span> {commentNoun}
+                  <span className="text-cinnabar-fg font-semibold">{commentCount}</span> {commentNoun}
                 </>
               ) : (
                 `看${commentNoun}`

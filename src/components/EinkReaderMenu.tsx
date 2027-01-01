@@ -172,7 +172,7 @@ export function EinkReaderMenu({
               <Languages
                 size={15}
                 strokeWidth={1.7}
-                className={showTranslation ? 'text-cinnabar' : 'text-paper-muted'}
+                className={showTranslation ? 'text-cinnabar-fg' : 'text-paper-muted'}
               />
               <span className="font-mono text-[11px] text-paper">
                 {translationLabel}
@@ -184,7 +184,7 @@ export function EinkReaderMenu({
               className="flex flex-col items-center gap-1 rounded-xl border border-haze px-2 py-2.5"
             >
               {saved ? (
-                <BookmarkCheck size={15} strokeWidth={1.7} className="text-cinnabar" />
+                <BookmarkCheck size={15} strokeWidth={1.7} className="text-cinnabar-fg" />
               ) : (
                 <BookmarkPlus size={15} strokeWidth={1.7} className="text-paper-muted" />
               )}

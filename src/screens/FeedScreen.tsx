@@ -1,8 +1,12 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useAfterFirstDraw } from '../hooks/useAfterFirstDraw'
+import { flushSync } from 'react-dom'
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, EyeOff, Loader2, Menu, RotateCw, Search, X } from 'lucide-react'
 import { WatchInboxButton } from '../features/sourceWatch/WatchInboxButton'
 
 import { ArticleRow, LeadStory } from '../components/ArticleItem'
+import { useStartupReady } from '../hooks/useStartupReadiness'
+import { scheduleIdleWork } from '../lib/idleWork'
 import { ViewportArticleRow } from '../components/ViewportArticleRow'
 import { BrandLogo } from '../components/BrandLogo'
 import { CategoryRail, type CategoryRailGestureHandle } from '../components/CategoryRail'
@@ -36,6 +40,8 @@ import type { ResolvedTheme } from '../lib/theme'
 const EMPTY_ARTICLE_IDS: ReadonlySet<string> = new Set()
 
 interface Props {
+  /** Only the initial Android home surface, never the source-focus or desktop route. */
+  initialHomeMount?: boolean
   title: string
   caption: string
   articles: Article[]
@@ -216,6 +222,7 @@ const CategoryPeek = memo(function CategoryPeek({
 })
 
 export const FeedScreen = memo(function FeedScreen({
+  initialHomeMount = false,
   title,
   caption,
   articles,
@@ -432,6 +439,26 @@ export const FeedScreen = memo(function FeedScreen({
       : undefined,
   })
 
+  // Limit only the initial DOM work, never the feed, translations, history or
+  // neighboring-category model. A different scope must restore its full height.
+  const initialRevealPending = useRef(true)
+  const startupReady = useAfterFirstDraw(useStartupReady())
+  const firstScope = useRef({ enabled: initialHomeMount && !isDesktop, categoryId, selectedSourceId })
+  const sameScope = firstScope.current.enabled && !isDesktop && !catalogSource &&
+    firstScope.current.categoryId === categoryId && firstScope.current.selectedSourceId === selectedSourceId
+  const [rowBudget, setRowBudget] = useState(32)
+  const capped = sameScope && articles.length > 64 && rowBudget < articles.length
+  const finishTail = () => flushSync(() => setRowBudget(Infinity))
+  useLayoutEffect(() => {
+    if (!sameScope) firstScope.current.enabled = false
+  }, [sameScope])
+  useEffect(() => {
+    if (!sameScope || !startupReady || rowBudget === Infinity) return
+    if (!capped) { setRowBudget(Infinity); return }
+    // Give input priority and grow in bounded chunks; no permanent virtualization.
+    return scheduleIdleWork(() => startTransition(() => setRowBudget(n => n + 48)))
+  }, [sameScope, startupReady, capped, rowBudget])
+
   const lead = showLead ? articles.find((item) => item.image) : undefined
   const rest = useMemo(
     () => (lead ? articles.filter((item) => item.id !== lead.id) : articles),
@@ -449,8 +476,25 @@ export const FeedScreen = memo(function FeedScreen({
     return Array.from(map.entries())
   }, [rest])
 
+  const mobileRows = capped ? rest.slice(0, rowBudget) : rest
+  const mobileGroups = useMemo(() => {
+    if (!capped) return grouped
+    let remaining = rowBudget
+    return grouped.flatMap(([day, rows]) => {
+      if (remaining <= 0) return []
+      const visible = rows.slice(0, remaining)
+      remaining -= visible.length
+      return [[day, visible] as [string, Article[]]]
+    })
+  }, [grouped, capped, rowBudget])
+
   // 列表内容变更时（分类切换/刷新）执行优雅入场交错；横滑翻页后跳过，避免闪动
   useLayoutEffect(() => {
+    if (initialRevealPending.current && sameScope && articles.length && listRef.current?.querySelector('li.article-row-item, [data-reveal]')) {
+      initialRevealPending.current = false
+      markRevealedAll(listRef.current)
+      return
+    }
     if (skipRevealAfterSwipe.current) {
       skipRevealAfterSwipe.current = false
       if (listRef.current) markRevealedAll(listRef.current)
@@ -459,7 +503,7 @@ export const FeedScreen = memo(function FeedScreen({
     if (listRef.current) {
       revealItems(listRef.current, reduced)
     }
-  }, [categoryId, articles, reduced])
+  }, [categoryId, articles, reduced, sameScope])
 
   // 分类切换时，恢复该分类上次记住的滚动位置（若初次访问则平滑归零）
   useLayoutEffect(() => {
@@ -490,7 +534,7 @@ export const FeedScreen = memo(function FeedScreen({
 
   useEffect(() => {
     const canLoadMore = paginationState === 'available' || paginationState === 'error'
-    if (!onLoadMoreRef.current || !canLoadMore) return
+    if (capped || !onLoadMoreRef.current || !canLoadMore) return
     const sentinel = loadMoreSentinelRef.current
     const root = containerRef.current
     if (!sentinel || !root) return
@@ -515,7 +559,7 @@ export const FeedScreen = memo(function FeedScreen({
 
     observer.observe(sentinel)
     return () => observer.disconnect()
-  }, [articles, categoryId, containerRef, paginationState, selectedSourceId])
+  }, [articles, capped, categoryId, containerRef, paginationState, selectedSourceId])
 
   useEffect(
     () => () => {
@@ -542,6 +586,9 @@ export const FeedScreen = memo(function FeedScreen({
   const onListScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const target = event.currentTarget
     const top = target.scrollTop
+    if (capped && top > 0 && top + target.clientHeight * 2 >= target.scrollHeight) {
+      setRowBudget(n => n + 48)
+    }
     scrollTopRef.current = top
     if (categoryId) scrollByCategory.current[categoryId] = top
     if (scrollFrameRef.current) return
@@ -613,7 +660,7 @@ export const FeedScreen = memo(function FeedScreen({
       )}
 
       {searchError && (
-        <p className="page-x lg:px-6 xl:px-8 2xl:px-10 py-2 text-[12px] text-red-400">{searchError}<button type="button" className="ml-3 text-cinnabar" onClick={() => void catalogSession?.retry()}>重试</button></p>
+        <p className="page-x lg:px-6 xl:px-8 2xl:px-10 py-2 text-[12px] text-red-400">{searchError}<button type="button" className="ml-3 text-cinnabar-fg" onClick={() => void catalogSession?.retry()}>重试</button></p>
       )}
 
       {frameworkCategories && frameworkCategories.length > 0 && (
@@ -655,7 +702,7 @@ export const FeedScreen = memo(function FeedScreen({
             <button
               type="button"
               onClick={clearSearch}
-              className="font-mono text-[11px] text-cinnabar-soft hover:text-cinnabar"
+              className="font-mono text-[11px] text-cinnabar-fg hover:text-cinnabar-fg"
             >
               返回列表
             </button>
@@ -748,7 +795,7 @@ export const FeedScreen = memo(function FeedScreen({
           {useCompactCards ? (
             /* 手机双列卡片：保留双列高密度，首条变为跨列编辑特写以建立阅读节奏。 */
             <ul className="editorial-mobile-card-grid grid grid-cols-1 items-start gap-2.5 px-3.5 py-2.5 min-[360px]:grid-cols-2 min-[430px]:gap-3 min-[430px]:px-4">
-              {rest.map((article) => (
+              {mobileRows.map((article) => (
                 <ViewportArticleRow
                   key={article.id}
                   onLongPress={handleArticleLongPress}
@@ -766,7 +813,7 @@ export const FeedScreen = memo(function FeedScreen({
             </ul>
           ) : !isDesktop ? (
             /* 移动端经典单列时间线：按今天/昨天/更早分组 */
-            grouped.map(([bucket, items]) => (
+            mobileGroups.map(([bucket, items]) => (
               <div key={bucket} className="editorial-feed-day-group">
                 <div className="editorial-feed-day page-x flex items-center gap-2.5 pt-5 pb-2 lg:px-6 xl:px-8 2xl:px-10">
                   <span className="font-mono text-[11px] font-medium tracking-[0.18em] text-paper-muted/90">{bucket}</span>
@@ -841,7 +888,7 @@ export const FeedScreen = memo(function FeedScreen({
         </>
       )}
 
-      <footer
+      <footer hidden={capped}
         className={`page-x lg:px-6 xl:px-8 2xl:px-10 pt-10 pb-8 text-center font-mono text-[10px] leading-relaxed text-paper-faint ${
           articles.length === 0 && refreshing ? 'hidden' : ''
         }`}
@@ -872,7 +919,7 @@ export const FeedScreen = memo(function FeedScreen({
             <button
               type="button"
               onClick={onLoadMore}
-              className="mt-2 rounded-full border border-cinnabar/35 px-3 py-1.5 text-cinnabar/85"
+              className="mt-2 rounded-full border border-cinnabar/35 px-3 py-1.5 text-cinnabar-fg/85"
             >
               较早内容加载失败 · 点击重试
             </button>
@@ -893,7 +940,7 @@ export const FeedScreen = memo(function FeedScreen({
         {failed.length > 0 && (
           <>
             <br />
-            <span className="text-cinnabar/80">{failed.length} 个来源本次未取回</span>
+            <span className="text-cinnabar-fg/80">{failed.length} 个来源本次未取回</span>
           </>
         )}
       </footer>
@@ -906,6 +953,9 @@ export const FeedScreen = memo(function FeedScreen({
       ref={containerRef}
       {...{ [SCROLL_SURFACE_ATTR]: '' }}
       onScroll={onListScroll}
+      onKeyDownCapture={capped ? e => {
+        if (e.key === 'End' || ((e.ctrlKey || e.metaKey) && e.key === 'f')) finishTail()
+      } : undefined}
       className="scroll-hidden h-full overflow-x-hidden overflow-y-auto overscroll-contain bg-ink"
       style={{
         overflowAnchor: 'none',
@@ -1036,7 +1086,7 @@ export const FeedScreen = memo(function FeedScreen({
               <RotateCw
                 size={15.5}
                 strokeWidth={1.7}
-                className={`text-paper-muted ${refreshing ? 'animate-spin text-cinnabar' : ''}`}
+                className={`text-paper-muted ${refreshing ? 'animate-spin text-cinnabar-fg' : ''}`}
               />
               <span className="hidden lg:inline font-mono text-[11px] text-paper-muted">
                 {refreshing ? '刷新中' : '刷新'}
@@ -1100,7 +1150,7 @@ export const FeedScreen = memo(function FeedScreen({
                     : '正在同步信源…'
                 })()}
               </span>
-              <span className="shrink-0 tabular-nums text-cinnabar-soft font-medium">
+              <span className="shrink-0 tabular-nums text-cinnabar-fg font-medium">
                 已同步 {refreshProgress.synced} / {refreshProgress.total}
               </span>
             </div>

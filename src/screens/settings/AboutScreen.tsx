@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import {
-  BookOpen,
   Check,
-  Coffee,
   Compass,
   Copy,
   ExternalLink,
@@ -34,8 +32,6 @@ interface Props {
   onOpenUpdateTrack?: () => void
   onOpenChangelog?: () => void
   onOpenLicenses?: () => void
-  /** 打开打赏卡片（支持渠道见 features/support/channels.ts） */
-  onOpenSupport?: () => void
   /** 重新播放功能引导（回到「速闻」页开播，不清「看过」标记） */
   onReplayTour?: () => void
   flavorSwitchSupported?: boolean
@@ -54,8 +50,6 @@ const ABOUT_CONFIG = {
   repoUrl: 'https://github.com/t59688/newsnook',
   /** 本版仓库：iOS 原生层（含四个 Tier 1/2 插件与 Tier 3 四套能力）与未签名 IPA 都在这里。 */
   iosRepoUrl: 'https://github.com/IamNewHands/newsnook-ios',
-  wechatArticleUrl: 'https://mp.weixin.qq.com/s/d8fJvLQ4o7wjr_4YBXGgqQ',
-  wechatArticleTitle: '[有所闻]',
 }
 
 
@@ -67,10 +61,12 @@ function RepoRow({
   url,
   title,
   badge,
+  subtitle,
 }: {
   url: string
   title: string
   badge: string
+  subtitle?: string
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -109,7 +105,7 @@ function RepoRow({
             </span>
           </div>
           <p className="mt-0.5 truncate font-mono text-[11px] text-paper-faint">
-            {url.replace(/^https?:\/\//, '')}
+            {subtitle ?? url.replace(/^https?:\/\//, '')}
           </p>
         </div>
 
@@ -146,7 +142,6 @@ export function AboutScreen({
   onOpenUpdateTrack,
   onOpenChangelog,
   onOpenLicenses,
-  onOpenSupport,
   onReplayTour,
   flavorSwitchSupported = false,
   currentFlavorLabel,
@@ -175,7 +170,7 @@ export function AboutScreen({
             </span>
           </h2>
 
-          <p className="mt-1 font-mono text-[11px] tracking-[0.12em] text-cinnabar">
+          <p className="mt-1 font-mono text-[11px] tracking-[0.12em] text-cinnabar-fg">
             {ABOUT_CONFIG.subtitle}
           </p>
 
@@ -303,60 +298,16 @@ export function AboutScreen({
         </SettingsSection>
       ) : null}
 
-      {onOpenSupport ? (
-        <SettingsSection variant="plain" title="支持">
-          <ul className="divide-y divide-haze border-y border-haze bg-ink">
-            <li className="transition-colors hover:bg-ink-raised/30 active:bg-ink-raised/50">
-              <button
-                type="button"
-                onClick={onOpenSupport}
-                className="page-x flex w-full items-center gap-3.5 py-4 text-left"
-              >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink-raised/60 text-paper">
-                  <Coffee size={18} strokeWidth={1.75} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <span className="text-[14px] font-medium text-paper">打赏</span>
-                  <p className="mt-0.5 truncate font-mono text-[11px] text-paper-faint">
-                    请我喝杯茶 · 支付宝 / 微信 / 公众号
-                  </p>
-                </div>
-              </button>
-            </li>
-          </ul>
-        </SettingsSection>
-      ) : null}
-
       <SettingsSection variant="plain" title="项目与文档">
         <ul className="divide-y divide-haze border-y border-haze bg-ink">
           {/* 原项目与本版仓库 */}
-          <RepoRow url={ABOUT_CONFIG.repoUrl} title="Github仓库" badge="GitHub" />
+          <RepoRow
+            url={ABOUT_CONFIG.repoUrl}
+            title="GitHub 仓库"
+            badge="GitHub"
+            subtitle="查看项目源码、版本和公开问题"
+          />
           <RepoRow url={ABOUT_CONFIG.iosRepoUrl} title="iOS 版仓库" badge="本版" />
-
-          {/* 公众号 */}
-          <li className="transition-colors hover:bg-ink-raised/30 active:bg-ink-raised/50">
-            <button
-              type="button"
-              onClick={() => openContentLink(ABOUT_CONFIG.wechatArticleUrl)}
-              className="page-x flex w-full items-center gap-3.5 py-4 text-left"
-            >
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ink-raised/60 text-paper">
-                <BookOpen size={18} strokeWidth={1.75} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-[14px] font-medium text-paper">公众号</span>
-                  <span className="inline-flex items-center rounded bg-cinnabar/10 px-1.5 py-0.5 font-mono text-[9px] text-cinnabar">
-                    专栏
-                  </span>
-                </div>
-                <p className="mt-0.5 truncate text-[11px] text-paper-faint">
-                  {ABOUT_CONFIG.wechatArticleTitle}
-                </p>
-              </div>
-              <ExternalLink size={14} strokeWidth={1.5} className="shrink-0 text-paper-faint" />
-            </button>
-          </li>
 
           {/* 开源许可 */}
           <li className="transition-colors hover:bg-ink-raised/30 active:bg-ink-raised/50">
@@ -383,7 +334,7 @@ export function AboutScreen({
       <SettingsSection variant="plain" title="架构特性">
         <div className="page-x grid grid-cols-2 gap-2.5 pt-1">
           <div className="rounded-xl border border-haze bg-ink/60 p-3.5">
-            <div className="flex items-center gap-1.5 text-cinnabar">
+            <div className="flex items-center gap-1.5 text-cinnabar-fg">
               <ShieldCheck size={15} strokeWidth={1.75} />
               <span className="font-mono text-[10px] tracking-wider">本地存储 / LOCAL</span>
             </div>
@@ -394,7 +345,7 @@ export function AboutScreen({
           </div>
 
           <div className="rounded-xl border border-haze bg-ink/60 p-3.5">
-            <div className="flex items-center gap-1.5 text-cinnabar">
+            <div className="flex items-center gap-1.5 text-cinnabar-fg">
               <HardDrive size={15} strokeWidth={1.75} />
               <span className="font-mono text-[10px] tracking-wider">离线优先 / OFFLINE</span>
             </div>
@@ -405,7 +356,7 @@ export function AboutScreen({
           </div>
 
           <div className="rounded-xl border border-haze bg-ink/60 p-3.5">
-            <div className="flex items-center gap-1.5 text-cinnabar">
+            <div className="flex items-center gap-1.5 text-cinnabar-fg">
               <Layers size={15} strokeWidth={1.75} />
               <span className="font-mono text-[10px] tracking-wider">静态源表 / REGISTRY</span>
             </div>
@@ -416,7 +367,7 @@ export function AboutScreen({
           </div>
 
           <div className="rounded-xl border border-haze bg-ink/60 p-3.5">
-            <div className="flex items-center gap-1.5 text-cinnabar">
+            <div className="flex items-center gap-1.5 text-cinnabar-fg">
               <Languages size={15} strokeWidth={1.75} />
               <span className="font-mono text-[10px] tracking-wider">双语翻译 / TRANSLATION</span>
             </div>

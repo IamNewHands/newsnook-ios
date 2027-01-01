@@ -184,7 +184,7 @@ export function SourceFilterChips({
           <BookmarkCheck
             size={10}
             strokeWidth={1.8}
-            className={isSelected ? 'text-ink/75' : 'text-cinnabar-soft'}
+            className={isSelected ? 'text-ink/75' : 'text-cinnabar-fg'}
           />
         )}
         {typeof count === 'number' && (

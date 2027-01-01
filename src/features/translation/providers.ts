@@ -261,17 +261,7 @@ async function postJson(
     return { status: response.status, data: coerceHttpJsonData(response.data) }
   }
 
-  if (readTimeoutMs == null) {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8', ...headers },
-      body: JSON.stringify(body),
-      signal,
-    })
-    const data = (await response.json().catch(() => null)) as unknown
-    return { status: response.status, data: coerceHttpJsonData(data) }
-  }
-
+  const deadline = readTimeoutMs ?? DEFAULT_READ_TIMEOUT_MS
   const controller = new AbortController()
   let timedOut = false
   const onAbort = () => controller.abort()
@@ -279,7 +269,7 @@ async function postJson(
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, readTimeoutMs)
+  }, deadline)
 
   try {
     const response = await fetch(url, {
@@ -289,10 +279,11 @@ async function postJson(
       signal: controller.signal,
     })
     const data = (await response.json().catch(() => null)) as unknown
+    controller.signal.throwIfAborted()
     return { status: response.status, data: coerceHttpJsonData(data) }
   } catch (error) {
     if (signal?.aborted) throw abortError()
-    if (timedOut) throw timeoutError(readTimeoutMs)
+    if (timedOut) throw timeoutError(deadline)
     throw error
   } finally {
     clearTimeout(timer)
@@ -445,8 +436,12 @@ async function inBatches(
 export class MlKitProvider implements TranslationProvider {
   readonly id = 'mlkit' as const
 
-  async translate(request: TranslationRequest): Promise<string[]> {
+  assertConfigured(): void {
     if (!isLocalTranslationAvailable()) throw new Error('当前安装包不包含 ML Kit 本地翻译')
+  }
+
+  async translate(request: TranslationRequest): Promise<string[]> {
+    this.assertConfigured()
     const sourceLanguage = requireConcreteSource(this.id, request.sourceLanguage)
     const response = await inBatches(
       request.texts,
@@ -516,10 +511,14 @@ export class AppleTranslationProvider implements TranslationProvider {
 export class BergamotProvider implements TranslationProvider {
   readonly id = 'bergamot' as const
 
-  async translate(request: TranslationRequest): Promise<string[]> {
+  assertConfigured(): void {
     if (!isBergamotTranslationAvailable()) {
       throw new Error('当前安装包不包含 Bergamot 离线翻译')
     }
+  }
+
+  async translate(request: TranslationRequest): Promise<string[]> {
+    this.assertConfigured()
     const engine = await BergamotTranslation.getEngineState()
     if (!engine.engineReady) {
       throw new Error(engine.engineError ?? 'Bergamot 引擎未就绪')
@@ -552,6 +551,11 @@ abstract class CloudProvider implements TranslationProvider {
   constructor(config: CloudTranslationConfig) {
     this.config = config
   }
+
+  assertConfigured(): void {
+    assertCloudConfig(this.config)
+  }
+
   abstract translate(request: TranslationRequest): Promise<string[]>
 }
 
@@ -573,7 +577,7 @@ export class GoogleProvider extends CloudProvider {
         request.groupIds,
       )
     }
-    assertCloudConfig(this.config)
+    this.assertConfigured()
     return inBatches(
       request.texts,
       DEFAULT_BATCH_ITEMS,
@@ -621,7 +625,7 @@ export class AzureProvider extends CloudProvider {
         request.groupIds,
       )
     }
-    assertCloudConfig(this.config)
+    this.assertConfigured()
     const url = new URL(this.config.endpoint)
     url.searchParams.set('api-version', '3.0')
     if (source) url.searchParams.set('from', source)
@@ -660,7 +664,7 @@ export class DeepLProvider extends CloudProvider {
   readonly id = 'deepl' as const
 
   async translate(request: TranslationRequest): Promise<string[]> {
-    assertCloudConfig(this.config)
+    this.assertConfigured()
     const sourceLang = cloudSourceLanguage(this.id, request.sourceLanguage)
     return inBatches(
       request.texts,
@@ -714,8 +718,12 @@ interface DeepLxResponse {
 export class DeepLXProvider extends CloudProvider {
   readonly id = 'deeplx' as const
 
-  async translate(request: TranslationRequest): Promise<string[]> {
+  override assertConfigured(): void {
     assertCloudConfig(this.config, { apiKeyOptional: true })
+  }
+
+  async translate(request: TranslationRequest): Promise<string[]> {
+    this.assertConfigured()
     const url = deepLxUrl(this.config.endpoint)
     const usesV2 = /\/v2\/translate\/?$/i.test(url.pathname)
     const sourceLang = cloudSourceLanguage(this.id, request.sourceLanguage)
@@ -876,6 +884,11 @@ function isDefinitiveHttpError(error: unknown): boolean {
  */
 export class OpenAiProvider extends CloudProvider {
   readonly id = 'openai' as const
+
+  override assertConfigured(): string {
+    return assertOpenAiConfig(this.config)
+  }
+
   /**
    * 本实例已成功的段落译文。长文里个别段落失败后用户点「重试」，
    * 只需补失败段，不必把整篇再发一遍。Reader 复用同一实例；
@@ -893,7 +906,7 @@ export class OpenAiProvider extends CloudProvider {
   }
 
   async translate(request: TranslationRequest): Promise<string[]> {
-    const base = assertOpenAiConfig(this.config)
+    const base = this.assertConfigured()
     const model = this.config.model!.trim()
     const url = `${base}/chat/completions`
     const concurrency = normalizeOpenAiConcurrency(this.config.concurrency)
@@ -1135,7 +1148,7 @@ export class OpenAiProvider extends CloudProvider {
 export function createTranslationProvider(
   providerId: TranslationProviderId,
   config?: CloudTranslationConfig,
-): TranslationProvider {
+): TranslationProvider & { assertConfigured(): void } {
   if (providerId === 'mlkit') return new MlKitProvider()
   if (providerId === 'bergamot') return new BergamotProvider()
   if (providerId === 'apple') return new AppleTranslationProvider()

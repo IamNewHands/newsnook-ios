@@ -1,3 +1,5 @@
+import { supportsDrawNotification, useAfterFirstDraw } from './hooks/useAfterFirstDraw'
+import { useNativeBackSubscription } from './hooks/useNativeBackSubscription'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { App as CapacitorApp } from '@capacitor/app'
 import { Capacitor } from '@capacitor/core'
@@ -13,7 +15,6 @@ import { OpenInAppBanner } from './components/OpenInAppBanner'
 import { DesktopSidebar } from './components/DesktopSidebar'
 import { NavDrawer } from './components/NavDrawer'
 import { NavDrawerOpenContext } from './lib/navDrawerContext'
-import { SupportSheet } from './features/support/SupportSheet'
 import { TabBar, type TabKey } from './components/TabBar'
 import { SchemeOnboardingPrompt } from './components/SchemeOnboardingPrompt'
 import { SyncOnboardingPrompt } from './features/account/SyncOnboardingPrompt'
@@ -76,7 +77,7 @@ import {
   hasSeenSyncOnboarding,
   listCacheStats,
   loadEnabledSources,
-  loadIdSet,
+  loadIdSetSnapshot,
   markSchemeOnboardingSeen,
   markSyncOnboardingSeen,
   saveEnabledSources,
@@ -85,7 +86,7 @@ import {
 import { chineseDate } from './lib/time'
 import type { Article } from './lib/types'
 import { shouldShowSchemeOnboarding } from './lib/schemeOnboarding'
-import { THEME_MODES, THEME_SCHEMES, schemeSeedColors } from './lib/theme'
+import { THEME_MODES, THEME_SCHEMES, schemeSeedColors, type ThemeMode, type ThemeScheme } from './lib/theme'
 import { FeedScreen } from './screens/FeedScreen'
 import { formatSiteBrandName, formatSiteDisplayName, getSiteCleanDomain } from './features/siteCatalog/uiUtils'
 import { clearReadingHistory, listReadingHistory, migrateCachedReadingHistory, recordArticleRead, removeReadingHistory, removeReadingHistories, restoreReadingHistories, type ReadingHistoryEntry } from './features/readingHistory/store'
@@ -224,6 +225,10 @@ const GlobalReadAloudBar = lazy(() =>
 
 const FeedStoreScreen = lazyScreen(() => import('./screens/settings/FeedStoreScreen').then((module) => ({ default: module.FeedStoreScreen })))
 
+const BookShelf = lazyScreen(() =>
+  import('./features/ebook/BookShelf').then((module) => ({ default: module.BookShelf })),
+)
+
 const ReaderScreen = lazyScreen(() =>
   import('./screens/ReaderScreen').then((module) => ({
     default: module.ReaderScreen,
@@ -300,7 +305,7 @@ function drainBodyPrefetchQueue(): void {
         const { resolveArticleBody } = await import('./lib/resolveBody')
         if (task.signal.aborted || !task.shouldPin()) return
         const resolved = await resolveArticleBody(task.article, task.signal, task.extraSources)
-        if (task.signal.aborted) return
+        if (task.signal.aborted || !task.shouldPin()) return
         if (resolved.bodySource === 'video') return
         const previewArticle = withArticlePreviewImage(task.article, resolved.contentHtml, resolved.image)
         const cached = saveCachedBody(
@@ -309,7 +314,7 @@ function drainBodyPrefetchQueue(): void {
             html: resolved.contentHtml,
             bodySource: resolved.bodySource,
           },
-          { pinned: task.shouldPin() },
+          { pinned: true },
         )
         if (cached) task.onCacheChange(previewArticle)
       } catch {
@@ -339,16 +344,19 @@ function prefetchBody(task: BodyPrefetchTask): void {
   drainBodyPrefetchQueue()
 }
 
+const attachNativeBack = (dispatch: () => void) => CapacitorApp.addListener('backButton', dispatch)
+
 export default function App() {
   const { prefs, resolvedTheme, update, replaceFromSync: replacePreferences } = usePreferences()
   const [launchUrlReady, setLaunchUrlReady] = useState(() => !Capacitor.isNativePlatform())
   const [browserOpen, setBrowserOpen] = useState(false)
   useStartupBlocker(!launchUrlReady)
   const startupReady = useStartupReady()
+  const backgroundReady = useAfterFirstDraw(startupReady)
   useEffect(() => {
-    if (!startupReady) return
+    if (!backgroundReady) return
     return startCatalogMaintenance()
-  }, [startupReady])
+  }, [backgroundReady])
   useEffect(() => {
     if (!startupReady) return
     let active = true
@@ -386,20 +394,11 @@ export default function App() {
   }, [prefs.readAloud, prefs.translation.ai])
 
   const [wikiReady, setWikiReady] = useState(false)
-  useEffect(() => {
-    // Load the wiki/HTML parser after the real home page gets its first paint.
-    // Do not make its import part of React's cold-start critical path.
-    let secondFrame = 0
-    const firstFrame = requestAnimationFrame(() => {
-      secondFrame = requestAnimationFrame(() => setWikiReady(true))
-    })
-    return () => {
-      cancelAnimationFrame(firstFrame)
-      if (secondFrame) cancelAnimationFrame(secondFrame)
-    }
-  }, [])
+  const [wikiSettingsRequest, setWikiSettingsRequest] = useState(0)
 
   const [tab, setTab] = useState<TabKey>('today')
+  const booksReturnTab = useRef<'today' | 'me'>('today')
+  const leaveBooks = useCallback(() => setTab(booksReturnTab.current), [])
   const [activeSiteId, setActiveSiteId] = useState<SiteId | null>(() => loadActiveSiteId())
   const siteBackHandlerRef = useRef<(() => boolean) | null>(null)
   const leaveActiveSite = useCallback(() => {
@@ -409,7 +408,6 @@ export default function App() {
   const [todayPullRefreshSeq, setTodayPullRefreshSeq] = useState(0)
   const [navDrawerOpen, setNavDrawerOpen] = useState(false)
   const openNavDrawerFromChrome = useCallback(() => setNavDrawerOpen(true), [])
-  const [supportOpen, setSupportOpen] = useState(false)
   const isWide = useIsWide()
   /** 侧边栏模式 chrome：设备设置且移动端布局；桌面保留常驻侧栏。 */
   const sidebarChrome = Boolean(prefs.sidebarMode) && !isWide
@@ -572,8 +570,8 @@ export default function App() {
 
   const [readAloudUiEnabled, setReadAloudUiEnabled] = useState(() => Boolean(reading))
   useEffect(() => {
-    if (reading || settingsRoute?.name === 'read-aloud') setReadAloudUiEnabled(true)
-  }, [reading, settingsRoute?.name])
+    if (reading || tab === 'books' || settingsRoute?.name === 'read-aloud') setReadAloudUiEnabled(true)
+  }, [reading, settingsRoute?.name, tab])
 
   useEffect(() => {
     if (!sharedEntry) return
@@ -584,6 +582,8 @@ export default function App() {
     }
   }, [sharedEntry])
   /** 墨水屏中区进设置时暂存文章，从「我的」返回时恢复阅读 */
+  const [translationReturnBook, setTranslationReturnBook] = useState<string | null>(null)
+  const clearTranslationBookReturn = useCallback(() => setTranslationReturnBook(null), [])
   const [readerReturnArticle, setReaderReturnArticle] = useState<Article | null>(null)
   const [readerReturnSiteId, setReaderReturnSiteId] = useState<SiteId | null>(null)
   const readerOverlayCloserRef = useRef<(() => boolean) | null>(null)
@@ -618,7 +618,8 @@ export default function App() {
     setTab('today')
     startProductTourNow()
   }, [setSettingsRoute, startProductTourNow])
-  const [readIds, setReadIds] = useState<Set<string>>(() => loadIdSet('read'))
+  const [initialRead] = useState(() => loadIdSetSnapshot('read'))
+  const [readIds, setReadIds] = useState(initialRead.items)
   /** 推荐排序经 ref 读取已读集合：打开文章返回时不重排，避免列表跳动 */
   const readIdsRef = useRef(readIds)
   readIdsRef.current = readIds
@@ -637,7 +638,7 @@ export default function App() {
     if (!cacheSnapshotReadyRef.current) return
     setCacheSnapshot(readCacheSnapshot())
   }, [])
-  const { later, laterRef, toggleLater, removeLater } = useLaterArticles(notifyCacheChange)
+  const { later, laterRef, laterComplete, laterReadable, isLaterCurrent, toggleLater, removeLater } = useLaterArticles(notifyCacheChange)
 
   useEffect(() => {
     const needsSnapshot =
@@ -805,74 +806,60 @@ export default function App() {
     setReaderReturnSiteId(null)
   }, [readerReturnArticle, readerReturnSiteId, setSettingsRoute])
 
-  useEffect(() => {
-    if (!Capacitor.isNativePlatform()) return
-
-    let disposed = false
-    let removeListener: (() => Promise<void>) | undefined
-
-    void CapacitorApp.addListener('backButton', () => {
-      if (dismissTopHardwareBackLayer()) {
-        return
-      }
-      if (schemeOnboardingCloserRef.current?.()) {
-        return
-      }
-      if (stopProductTourIfActive()) {
-        return
-      }
-      if (eggOpen) {
-        setEggOpen(false)
-        return
-      }
-      if (reading && readerOverlayCloserRef.current?.()) {
-        return
-      }
-      if (reading) {
-        closeReader()
-        return
-      }
-      if (activeSiteId) {
-        if (siteBackHandlerRef.current?.()) return
-        leaveActiveSite()
-        return
-      }
-      if (settingsRoute) {
-        if (readerReturnArticle && settingsRoute.name === 'translation') {
-          restoreReaderFromSettings()
-          return
-        }
-        setSettingsRoute(settingsBackRoute(settingsRoute))
-        return
-      }
-      if (readerReturnArticle) {
+  useNativeBackSubscription(Capacitor.isNativePlatform() ? attachNativeBack : null, () => {
+    if (dismissTopHardwareBackLayer()) {
+      return
+    }
+    if (schemeOnboardingCloserRef.current?.()) {
+      return
+    }
+    if (stopProductTourIfActive()) {
+      return
+    }
+    if (eggOpen) {
+      setEggOpen(false)
+      return
+    }
+    if (reading && readerOverlayCloserRef.current?.()) {
+      return
+    }
+    if (reading) {
+      closeReader()
+      return
+    }
+    if (activeSiteId) {
+      if (siteBackHandlerRef.current?.()) return
+      leaveActiveSite()
+      return
+    }
+    if (settingsRoute) {
+      if (readerReturnArticle && settingsRoute.name === 'translation') {
         restoreReaderFromSettings()
         return
       }
-      if (focusSourceId) {
-        closeSourceFeed()
-        return
-      }
-      if (tab !== 'today') {
-        setTab('today')
-        return
-      }
-      // Keep the root Activity, Capacitor bridge and WebView alive when leaving
-      // the home screen. Android may reclaim the process later as usual.
-      void CapacitorApp.minimizeApp()
-    }).then((handle) => {
-      if (disposed) {
-        void handle.remove()
-        return
-      }
-      removeListener = () => handle.remove()
-    })
-
-    return () => {
-      disposed = true
-      if (removeListener) void removeListener()
+      setSettingsRoute(settingsBackRoute(settingsRoute))
+      return
     }
-  }, [activeSiteId, closeReader, closeSourceFeed, eggOpen, focusSourceId, leaveActiveSite, readerReturnArticle, reading, restoreReaderFromSettings, setSettingsRoute, settingsRoute, stopProductTourIfActive, tab])
+    if (readerReturnArticle) {
+      restoreReaderFromSettings()
+      return
+    }
+    if (focusSourceId) {
+      closeSourceFeed()
+      return
+    }
+    if (tab === 'books') {
+      leaveBooks()
+      return
+    }
+    if (tab !== 'today') {
+      setTab('today')
+      return
+    }
+    // Keep the root Activity, Capacitor bridge and WebView alive when leaving
+    // the home screen. Android may reclaim the process later as usual.
+    void CapacitorApp.minimizeApp()
+  })
 
   const {
     articles: fetchedArticles,
@@ -893,7 +880,7 @@ export default function App() {
     enabledIds,
     presetId: presets.state.activePresetId,
     // 首页刷新、加载历史和主动阅读优先，自动预存不与前台关键路径争抢网络/CPU。
-    suspend: refreshing || loadingMore || Boolean(reading),
+    suspend: refreshing || loadingMore || Boolean(reading) || tab === 'books',
   })
   const updatePrestorePreview = prestore.updateArticlePreview
   const handleBodyCacheChange = useCallback((article?: Article) => {
@@ -1094,27 +1081,27 @@ export default function App() {
   const initialBodyPinsReconciledRef = useRef(false)
 
   useEffect(() => saveEnabledSources(enabledIds), [enabledIds])
-  useEffect(() => saveIdSet('read', readIds), [readIds])
+  useEffect(() => saveIdSet('read', readIds, initialRead), [readIds, initialRead])
 
   useEffect(() => {
     laterRef.current = later
-    if (!startupReady) return
+    if (!startupReady || !laterReadable) return
     const controller = new AbortController()
     // Reconciliation parses every cached body. Preserve offline pin repair and
     // prefetch, but let the initial usable surface display before this scan.
     const maintainBodies = () => {
-      if (controller.signal.aborted || laterRef.current !== later) return
+      if (controller.signal.aborted || laterRef.current !== later || !isLaterCurrent()) return
       const pinnedIds = new Set(later.map((item) => item.id))
-      syncBodyPins(pinnedIds)
+      syncBodyPins(pinnedIds, laterComplete)
       initialBodyPinsReconciledRef.current = true
 
       later.forEach((article) => {
-        if (article.contentType === 'video' || hasCachedBody(article.id)) return
+        if ((!laterComplete && (!article.sourceId || !article.originUrl)) || article.contentType === 'video' || hasCachedBody(article.id)) return
         if (findSource(article.sourceId, prefs.customSources)?.paused) return
         prefetchBody({
           article,
           signal: controller.signal,
-          shouldPin: () => laterRef.current.some((item) => item.id === article.id),
+          shouldPin: () => isLaterCurrent() && laterRef.current.some((item) => item.id === article.id),
           onCacheChange: handleBodyCacheChange,
           extraSources: prefs.customSources,
         })
@@ -1130,7 +1117,7 @@ export default function App() {
       cancelMaintenance?.()
       controller.abort()
     }
-  }, [later, laterRef, notifyCacheChange, handleBodyCacheChange, prefs.customSources, startupReady])
+  }, [later, laterRef, laterComplete, laterReadable, isLaterCurrent, notifyCacheChange, handleBodyCacheChange, prefs.customSources, startupReady])
 
   const customSourcesRef = useRef(prefs.customSources)
   customSourcesRef.current = prefs.customSources
@@ -1305,6 +1292,20 @@ export default function App() {
   // restore its local offline snapshot; network refresh never blocks readiness.
   // Covered lazy pages do not delay the selected browser, reader or onboarding.
   const mainSurfaceVisible = !showSchemeOnboarding && !reading && !browserOpen
+  const ordinaryAndroidHome = Capacitor.getPlatform() === 'android' && mainSurfaceVisible && tab === 'today' && !activeSiteId && !settingsRoute
+  useEffect(() => {
+    if (wikiReady || (supportsDrawNotification() && ordinaryAndroidHome && !backgroundReady)) return
+    // Do not make its import part of React's cold-start critical path.
+    let secondFrame = 0
+    const firstFrame = requestAnimationFrame(() => {
+      secondFrame = requestAnimationFrame(() => setWikiReady(true))
+    })
+    return () => {
+      cancelAnimationFrame(firstFrame)
+      if (secondFrame) cancelAnimationFrame(secondFrame)
+    }
+  }, [ordinaryAndroidHome, backgroundReady, wikiReady])
+
   useStartupBlocker(
     mainSurfaceVisible && !activeSiteId && !settingsRoute &&
     tab === 'today' && !prestore.restored,
@@ -1989,7 +1990,6 @@ export default function App() {
           onOpenUpdateTrack={appUpdate.onOpenTrackPicker}
           onOpenChangelog={() => setSettingsRoute({ name: 'changelog' })}
           onOpenLicenses={() => setSettingsRoute({ name: 'licenses' })}
-          onOpenSupport={() => setSupportOpen(true)}
           onReplayTour={replayProductTour}
           flavorSwitchSupported={appUpdate.supported}
           currentFlavorLabel={appUpdate.currentFlavor === 'local' ? '离线翻译版' : '云端版'}
@@ -2076,6 +2076,15 @@ export default function App() {
       )
     }
 
+    if (tab === 'books') {
+      return <BookShelf onOpenNavigation={sidebarChrome ? openNavDrawerFromChrome : undefined} onBack={!isWide && !sidebarChrome ? leaveBooks : undefined}
+        translationPrefs={prefs.translation} readAloudPrefs={prefs.readAloud}
+        onReadAloudPrefsChange={(readAloud) => update((prev) => ({ ...prev, readAloud }))}
+        onReadAloudSettings={(id) => { setTranslationReturnBook(id); setSettingsRoute({ name: 'read-aloud' }) }}
+        resolvedTheme={resolvedTheme} onToggleTheme={() => update(prev => ({ ...prev, theme: resolvedTheme === 'dark' ? 'light' : 'dark' }))} resumeTranslationBook={settingsRoute?null:translationReturnBook} onConsumeResume={clearTranslationBookReturn}
+        onTranslationSettings={(id) => { setTranslationReturnBook(id); setSettingsRoute({ name: 'translation' }) }} />
+    }
+
     if (tab === 'me') {
       return (
         <MeScreen
@@ -2114,7 +2123,7 @@ export default function App() {
           onOpenUiFontSettings={() => setSettingsRoute({ name: 'ui-font' })}
           onOpenAppearanceSettings={() => setSettingsRoute({ name: 'appearance' })}
           onOpenTranslationSettings={() => setSettingsRoute({ name: 'translation' })}
-          onOpenWikiSettings={() => window.dispatchEvent(new Event('newsnook:open-wiki-settings'))}
+          onOpenWikiSettings={() => setWikiSettingsRequest(n => n + 1)}
           onOpenReadAloudSettings={() => setSettingsRoute({ name: 'read-aloud' })}
           onOpenAiSettings={() => setSettingsRoute({ name: 'ai' })}
           onOpenProxySettings={() => setSettingsRoute({ name: 'proxy' })}
@@ -2159,6 +2168,7 @@ export default function App() {
     return (
       <FeedScreen
         key={`preset:${activePresetId}`}
+        initialHomeMount={!startupReady && mainSurfaceVisible && !settingsRoute && Capacitor.getPlatform() === 'android'}
         watchUnreadCount={watchUnreadCount}
         onOpenWatch={() => setSettingsRoute({ name: 'source-watch' })}
         title={BRAND_TITLE}
@@ -2257,11 +2267,22 @@ export default function App() {
     onToggleTheme: () => {
       update((prev) => setThemeMode(prev, resolvedTheme === 'dark' ? 'light' : 'dark'))
     },
+    scheme: prefs.scheme,
+    onPickTheme: (mode: ThemeMode) => update((prev) => setThemeMode(prev, mode)),
+    onPickScheme: (picked: ThemeScheme) => update((prev) => selectThemeScheme(prev, picked)),
     presetSwitcher: presetSwitcherConfig,
     onNavigateHome: () => {
       setTab('today')
       setSettingsRoute(null)
       setFocusSourceId(null)
+    },
+    onNavigateBooks: () => {
+      if (tab !== 'books') booksReturnTab.current = tab === 'me' ? 'me' : 'today'
+      setTab('books')
+      setSettingsRoute(null)
+      setFocusSourceId(null)
+      setFocusReturnRoute(null)
+      setReaderReturnArticle(null)
     },
     onNavigateLater: () => setSettingsRoute({ name: 'later' }),
     onNavigateHistory: () => setSettingsRoute({ name: 'history' }),
@@ -2275,12 +2296,19 @@ export default function App() {
     sourceFilter: {
       sources: availableCategorySources,
       selectedSourceId: categoryFilterSourceId,
-      onSelect: setCategoryFilterSourceId,
+      onSelect: (id: string | null) => {
+        setCategoryFilterSourceId(id)
+        setFocusReturnRoute(null)
+        setFocusSourceId(null)
+        setReaderReturnArticle(null)
+        setReaderReturnSiteId(null)
+        setSettingsRoute(null)
+        setTab('today')
+      },
     },
     sourcesCollapsed: Boolean(prefs.sourceSectionCollapsed),
     onToggleSourcesCollapsed: () =>
       update((prev) => setSourceSectionCollapsed(prev, !prev.sourceSectionCollapsed)),
-    onOpenSupport: () => setSupportOpen(true),
   }
 
   return (
@@ -2290,7 +2318,7 @@ export default function App() {
     <AppShell statusBarSurface={statusBarSurface}>
       <BrowserLauncher onVisibilityChange={setBrowserOpen} />
       <div className="flex h-full w-full flex-row overflow-hidden">
-        {!activeSiteId && <DesktopSidebar {...navProps} />}
+        {isWide && !activeSiteId && <DesktopSidebar {...navProps} />}
 
         {/*
           风格引导期间把内容区搁起：Chrome 69–84 用 display:none 兼容回退，Chrome 85+
@@ -2353,11 +2381,11 @@ export default function App() {
 
               {readAloudUiEnabled && (
                 <Suspense fallback={null}>
-                  <GlobalReadAloudBar currentReaderArticleId={reading?.id ?? null} />
+                  <GlobalReadAloudBar currentReaderArticleId={reading?.id ?? null} safeBottom={tab === 'books'} />
                 </Suspense>
               )}
 
-              {!focusSource && tab !== 'sites' && !sidebarChrome && (
+              {!focusSource && tab !== 'sites' && tab !== 'books' && !sidebarChrome && (
                 <TabBar
                   active={tab}
                   laterCount={later.length}
@@ -2371,7 +2399,7 @@ export default function App() {
                     setTab(key)
                   }}
                   onTodayDoubleTap={() => setTodayPullRefreshSeq((seq) => seq + 1)}
-                  presetSwitcher={presetSwitcherConfig}
+                  presetSwitcher={{ ...presetSwitcherConfig, onOpenBookshelf: navProps.onNavigateBooks }}
                 />
               )}
 
@@ -2389,11 +2417,11 @@ export default function App() {
 
       <DlnaCastBanner />
 
-      <SupportSheet open={supportOpen} onClose={() => setSupportOpen(false)} />
 
       {sidebarChrome && !activeSiteId && (
         <NavDrawer
           open={navDrawerOpen}
+          edgeEnabled={mainSurfaceVisible && !settingsRoute && !eggOpen && !focusSource && tab === 'today'}
           onClose={() => setNavDrawerOpen(false)}
           onOpen={() => setNavDrawerOpen(true)}
           onExitSidebarMode={() => {
@@ -2467,9 +2495,9 @@ export default function App() {
         <OpenInAppBanner href={openInAppUrl} onDismiss={() => setOpenInAppDismissed(true)} />
       )}
 
-      {wikiReady && (
+      {(wikiReady || wikiSettingsRequest > 0 || Boolean(reading) || Boolean(activeSiteId)) && (
         <Suspense fallback={null}>
-          <WikiSelectionLayer />
+          <WikiSelectionLayer settingsRequest={wikiSettingsRequest} />
         </Suspense>
       )}
 

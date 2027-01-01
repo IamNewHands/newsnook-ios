@@ -1,4 +1,4 @@
-import { memo, useEffect, useId, useMemo, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Capacitor } from '@capacitor/core'
 import {
@@ -66,6 +66,9 @@ export interface PresetSwitcherProps {
   onMovePreset?: (id: string, direction: -1 | 1) => void
   onOpenSettings?: () => void
   onOpenBrowser?: (url?: string) => void
+  /** A destination inside the existing mobile Scenes action, not a tab or preset. */
+  onOpenBookshelf?: () => void
+  bookshelfActive?: boolean
   /** 独立站点工作区；与 preset 完全分离，选择时不得调用 onSelect。 */
   siteItems?: SiteSwitcherItem[]
   onSelectSite?: (id: string) => void
@@ -108,6 +111,8 @@ export function PresetSwitcher({
   onMovePreset,
   onOpenSettings,
   onOpenBrowser,
+  onOpenBookshelf,
+  bookshelfActive = false,
   siteItems = [],
   onSelectSite,
   onSites,
@@ -126,6 +131,7 @@ export function PresetSwitcher({
   const [actionMenu, setActionMenu] = useState<(ManagedItem & { anchor: Point }) | null>(null)
   const [renameTarget, setRenameTarget] = useState<ManagedItem | null>(null)
   const [browserQuery, setBrowserQuery] = useState('')
+  const browserInput = useRef<HTMLInputElement>(null)
   const titleId = useId()
   // The embedded WebView has an Android implementation only. User agent
   // detection would incorrectly expose it in Android's ordinary web browsers.
@@ -240,7 +246,7 @@ export function PresetSwitcher({
 
           <div className="page-x flex shrink-0 items-center justify-between gap-3 pt-3 pb-3 border-b border-haze/50">
             <div className="flex min-w-0 items-center gap-2.5">
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-cinnabar/15 text-cinnabar">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-cinnabar/15 text-cinnabar-fg">
                 <LayoutTemplate size={16} />
               </div>
               <div className="min-w-0">
@@ -248,7 +254,7 @@ export function PresetSwitcher({
                   切换场景
                 </h2>
                 <p className="mt-1 truncate text-[11px] text-paper-faint">
-                  当前：<span className="font-medium text-cinnabar">{activeName}</span>
+                  当前：<span className="font-medium text-cinnabar-fg">{activeName}</span>
                 </p>
               </div>
             </div>
@@ -259,9 +265,9 @@ export function PresetSwitcher({
                   aria-label="查看 CMS 站点说明"
                   title="CMS 站点使用说明与支持类型"
                   onClick={() => setHelpOpen(true)}
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-haze/90 bg-ink text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar"
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-haze/90 bg-ink text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar-fg"
                 >
-                  <CircleAlert size={15} strokeWidth={1.8} className="text-cinnabar" />
+                  <CircleAlert size={15} strokeWidth={1.8} className="text-cinnabar-fg" />
                 </button>
               )}
               <button
@@ -270,7 +276,7 @@ export function PresetSwitcher({
                   setOpen(false)
                   onManage()
                 }}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-haze/90 bg-ink px-3 py-1.5 font-mono text-[11px] font-medium text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-haze/90 bg-ink px-3 py-1.5 font-mono text-[11px] font-medium text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar-fg"
               >
                 <Settings2 size={13} strokeWidth={1.7} />
                 管理预设
@@ -284,7 +290,7 @@ export function PresetSwitcher({
                     setOpen(false)
                     onOpenSettings()
                   }}
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-haze/90 bg-ink text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar"
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-full border border-haze/90 bg-ink text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar-fg"
                 >
                   <Settings size={16} strokeWidth={1.7} />
                 </button>
@@ -292,61 +298,81 @@ export function PresetSwitcher({
             </div>
           </div>
 
-            {canOpenBrowser && onOpenBrowser ? (
-              <div className="px-3.5 pt-3 sm:px-5">
-                <div className="flex w-full items-center gap-2 rounded-xl border border-haze/80 bg-ink p-1.5 transition-colors focus-within:border-cinnabar/40 focus-within:bg-ink-raised hover:border-cinnabar/30">
-                  <button
-                    type="button"
-                    aria-label="进入网页浏览器"
-                    title="进入网页浏览器"
-                    onClick={() => {
-                      setOpen(false)
-                      setBrowserQuery('')
-                      onOpenBrowser()
-                    }}
-                    className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-cinnabar/10 text-cinnabar transition-all hover:bg-cinnabar/20 active:scale-95"
-                  >
-                    <Globe size={20} strokeWidth={1.6} />
-                  </button>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      handleOpenBrowserWithQuery()
-                    }}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 pr-1"
-                  >
-                    <input
-                      type="text"
-                      value={browserQuery}
-                      onChange={(e) => setBrowserQuery(e.target.value)}
-                      placeholder="搜索或输入网址..."
-                      enterKeyHint="search"
-                      aria-label="搜索或输入网址"
-                      className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-[13px] text-paper placeholder:text-paper-faint outline-none"
-                    />
-                    {browserQuery ? (
-                      <button
-                        type="button"
-                        aria-label="清空输入"
-                        onClick={() => setBrowserQuery('')}
-                        className="flex size-6 shrink-0 items-center justify-center rounded-full text-paper-faint hover:text-paper-muted"
-                      >
-                        <X size={13} />
-                      </button>
-                    ) : null}
+          {((canOpenBrowser && onOpenBrowser) || onOpenBookshelf) && (
+            <div className="shrink-0 px-3.5 pt-2.5 sm:px-5">
+              <div
+                role="group"
+                aria-label="场景快捷入口"
+                data-scene-tools
+                className="flex min-w-0 items-stretch rounded-xl border border-haze/80 bg-ink"
+              >
+                {canOpenBrowser && onOpenBrowser && (
+                  <div data-scene-tool="browser" className="flex min-w-0 flex-1 items-stretch">
                     <button
-                      type="submit"
-                      aria-label="进入浏览器搜索"
-                      title="进入浏览器搜索"
-                      onClick={() => handleOpenBrowserWithQuery()}
-                      className="flex size-8 shrink-0 items-center justify-center rounded-lg text-paper-faint transition-colors hover:bg-haze hover:text-cinnabar active:scale-95"
+                      type="button"
+                      aria-label="进入网页浏览器"
+                      title="进入网页浏览器"
+                      onClick={() => handleOpenBrowserWithQuery('')}
+                      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-l-xl text-cinnabar-fg transition-colors hover:bg-ink-raised focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cinnabar-fg"
                     >
-                      <Search size={15} strokeWidth={1.8} />
+                      <Globe size={18} strokeWidth={1.7} aria-hidden />
                     </button>
-                  </form>
-                </div>
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        handleOpenBrowserWithQuery()
+                      }}
+                      className="flex min-w-0 flex-1 items-stretch"
+                    >
+                      <input
+                        ref={browserInput}
+                        type="text"
+                        value={browserQuery}
+                        onChange={(event) => setBrowserQuery(event.target.value)}
+                        placeholder="搜网页或网址"
+                        enterKeyHint="search"
+                        aria-label="搜索或输入网址"
+                        className="min-w-0 flex-1 border-b-2 border-transparent bg-transparent px-0.5 text-[13px] text-paper outline-none placeholder:text-paper-faint focus:border-cinnabar-fg"
+                      />
+                      {browserQuery && (
+                        <button
+                          type="button"
+                          aria-label="清空输入"
+                          onClick={() => { setBrowserQuery(''); browserInput.current?.focus() }}
+                          className="inline-flex w-9 shrink-0 items-center justify-center text-paper-faint transition-colors hover:text-paper"
+                        >
+                          <X size={14} strokeWidth={1.7} aria-hidden />
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        aria-label="进入浏览器搜索"
+                        title="进入浏览器搜索"
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center text-paper-muted transition-colors hover:bg-ink-raised hover:text-cinnabar-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cinnabar-fg"
+                      >
+                        <Search size={16} strokeWidth={1.7} aria-hidden />
+                      </button>
+                    </form>
+                  </div>
+                )}
+                {onOpenBookshelf && (
+                  <button
+                    data-scene-tool="books"
+                    type="button"
+                    aria-label="书架"
+                    aria-current={bookshelfActive ? 'page' : undefined}
+                    onClick={() => { setOpen(false); onOpenBookshelf() }}
+                    className={`inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-3 text-[13px] font-medium transition-colors hover:bg-ink-raised hover:text-cinnabar-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-cinnabar-fg ${
+                      canOpenBrowser && onOpenBrowser ? 'rounded-r-xl border-l border-haze/80' : 'w-full rounded-xl'
+                    } ${bookshelfActive ? 'text-cinnabar-fg' : 'text-paper'}`}
+                  >
+                    <BookOpen size={17} strokeWidth={1.7} aria-hidden />
+                    <span>书架</span>
+                  </button>
+                )}
               </div>
-            ) : null}
+            </div>
+          )}
             <div className="flex min-h-0 flex-1 flex-col">
             {/* 上半区：布局预设。内置与自定义只在这里切换，社区不参与 preset 状态。 */}
             <div className="shrink-0 px-3.5 pt-2.5 sm:px-5">
@@ -467,7 +493,7 @@ export function PresetSwitcher({
                           onClick={() => setHelpOpen(true)}
                           aria-label="查看 CMS 站点说明"
                           title="CMS 站点用途与支持类型"
-                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl border border-haze/90 bg-ink/30 text-paper-muted transition-colors hover:border-cinnabar/50 hover:text-cinnabar active:scale-95"
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-xl border border-haze/90 bg-ink/30 text-paper-muted transition-colors hover:border-cinnabar/50 hover:text-cinnabar-fg active:scale-95"
                         >
                           <CircleAlert size={14} strokeWidth={1.8} />
                         </button>
@@ -512,7 +538,7 @@ export function PresetSwitcher({
             {showSiteSection && <section className="shrink-0 border-t border-haze/65 bg-ink/35 px-3.5 pt-2.5 sm:px-5">
               <div className="mb-2 flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
-                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-cinnabar/12 text-cinnabar">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-cinnabar/12 text-cinnabar-fg">
                     <UsersRound size={14} strokeWidth={1.8} />
                   </span>
                   <span className="min-w-0">
@@ -588,20 +614,21 @@ export function PresetSwitcher({
           onClick={openSwitcher}
           aria-haspopup="dialog"
           aria-expanded={open}
+          aria-current={bookshelfActive ? 'location' : undefined}
           aria-label={`场景，当前：${activeName}，点击切换`}
           title={`当前场景：${activeName}`}
           data-tour="preset-switcher"
           className="group relative -mt-2 flex h-[62px] w-full flex-col items-center justify-start gap-0.5 pt-0 text-paper-muted transition-colors duration-200 active:scale-[0.98]"
         >
-          <span className="relative flex size-11 items-center justify-center rounded-full border border-haze/90 bg-ink-raised shadow-[0_5px_16px_rgba(0,0,0,0.16)] transition-all duration-200 group-hover:border-cinnabar/45 group-hover:text-cinnabar group-active:translate-y-0.5">
+          <span className="relative flex size-11 items-center justify-center rounded-full border border-haze/90 bg-ink-raised shadow-[0_5px_16px_rgba(0,0,0,0.16)] transition-all duration-200 group-hover:border-cinnabar/45 group-hover:text-cinnabar-fg group-active:translate-y-0.5">
             <span className="absolute inset-1 rounded-full bg-cinnabar/8" aria-hidden />
             <LayoutTemplate
               size={19}
               strokeWidth={1.85}
-              className="relative text-cinnabar transition-transform duration-200 group-hover:scale-105"
+              className="relative text-cinnabar-fg transition-transform duration-200 group-hover:scale-105"
             />
           </span>
-          <span className="font-mono text-[10.5px] font-medium tracking-[0.14em] text-paper-muted transition-colors group-hover:text-cinnabar">
+          <span className="font-mono text-[10.5px] font-medium tracking-[0.14em] text-paper-muted transition-colors group-hover:text-cinnabar-fg">
             场景
           </span>
         </button>
@@ -619,6 +646,7 @@ export function PresetSwitcher({
           onClick={openSwitcher}
           aria-haspopup="dialog"
           aria-expanded={open}
+          aria-current={bookshelfActive ? 'location' : undefined}
           aria-label={`场景，当前：${activeName}，点击切换`}
           title={`当前场景：${activeName}`}
           data-tour="desktop-preset-switcher"
@@ -628,7 +656,7 @@ export function PresetSwitcher({
             <LayoutTemplate
               size={16}
               strokeWidth={1.7}
-              className="shrink-0 text-cinnabar-soft transition-colors group-hover:text-cinnabar"
+              className="shrink-0 text-cinnabar-fg transition-colors group-hover:text-cinnabar-fg"
             />
             <span className="text-[13.5px] tracking-wide">场景</span>
           </span>
@@ -658,23 +686,23 @@ export function PresetSwitcher({
               <span className="size-1.5 rounded-full bg-cinnabar" />
               布局与场景
             </span>
-            <span className="font-mono text-[9.5px] font-medium text-cinnabar group-hover:translate-x-0.5 transition-transform duration-200">
+            <span className="font-mono text-[9.5px] font-medium text-cinnabar-fg group-hover:translate-x-0.5 transition-transform duration-200">
               切换 →
             </span>
           </div>
 
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-cinnabar/15 text-cinnabar group-hover:bg-cinnabar group-hover:text-white transition-colors duration-200">
+              <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-cinnabar/15 text-cinnabar-fg group-hover:bg-cinnabar group-hover:text-white transition-colors duration-200">
                 <LayoutTemplate size={14} strokeWidth={1.8} />
               </div>
               <div className="min-w-0">
-                <div className="truncate font-display text-[14.5px] font-semibold text-paper group-hover:text-cinnabar transition-colors duration-200">
+                <div className="truncate font-display text-[14.5px] font-semibold text-paper group-hover:text-cinnabar-fg transition-colors duration-200">
                   {activeName}
                 </div>
               </div>
             </div>
-            <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink border border-haze/80 text-paper-faint group-hover:border-cinnabar/50 group-hover:text-cinnabar transition-all">
+            <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-ink border border-haze/80 text-paper-faint group-hover:border-cinnabar/50 group-hover:text-cinnabar-fg transition-all">
               <ChevronDown size={12} strokeWidth={2} className="group-hover:translate-y-0.5 transition-transform" />
             </div>
           </div>
@@ -699,15 +727,15 @@ export function PresetSwitcher({
         <LayoutTemplate
           size={11.5}
           strokeWidth={1.8}
-          className="shrink-0 text-cinnabar group-hover:scale-105 transition-transform"
+          className="shrink-0 text-cinnabar-fg group-hover:scale-105 transition-transform"
         />
-        <span className="min-w-0 truncate font-mono text-[11px] font-medium tracking-wide text-paper group-hover:text-cinnabar transition-colors">
+        <span className="min-w-0 truncate font-mono text-[11px] font-medium tracking-wide text-paper group-hover:text-cinnabar-fg transition-colors">
           {activeName}
         </span>
         <ChevronDown
           size={11}
           strokeWidth={1.8}
-          className="shrink-0 text-paper-faint group-hover:text-cinnabar group-hover:translate-y-0.5 transition-all"
+          className="shrink-0 text-paper-faint group-hover:text-cinnabar-fg group-hover:translate-y-0.5 transition-all"
         />
       </button>
       {sheet}
@@ -859,7 +887,7 @@ const CommunityEntryCard = memo(function CommunityEntryCard({
         )}
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block truncate font-display text-[12.5px] font-semibold ${item.active ? 'text-cinnabar' : 'text-paper'}`}>
+        <span className={`block truncate font-display text-[12.5px] font-semibold ${item.active ? 'text-cinnabar-fg' : 'text-paper'}`}>
           {item.name}
         </span>
         <span className="mt-0.5 block truncate text-[9.5px] text-paper-faint">
@@ -917,8 +945,8 @@ const PresetGridCard = memo(function PresetGridCard({
           <span
             className={`flex size-7 shrink-0 items-center justify-center rounded-lg border transition-all duration-200 ${
               item.active
-                ? 'border-cinnabar bg-cinnabar text-white shadow-xs'
-                : 'border-haze bg-ink-raised text-paper-muted group-hover:border-cinnabar/35 group-hover:text-cinnabar'
+                ? 'border-cinnabar-fg bg-cinnabar text-white shadow-xs'
+                : 'border-haze bg-ink-raised text-paper-muted group-hover:border-cinnabar/35 group-hover:text-cinnabar-fg'
             }`}
           >
             <PresetGlyph name={item.name} builtin={item.builtin} size={14} />
@@ -926,7 +954,7 @@ const PresetGridCard = memo(function PresetGridCard({
 
           <span
             className={`min-w-0 flex-1 truncate pb-[2px] font-display text-[13.5px] font-semibold leading-[1.4] transition-colors ${
-              item.active ? 'text-cinnabar' : 'text-paper group-hover:text-cinnabar'
+              item.active ? 'text-cinnabar-fg' : 'text-paper group-hover:text-cinnabar-fg'
             }`}
           >
             {item.name}
@@ -935,8 +963,8 @@ const PresetGridCard = memo(function PresetGridCard({
           <span
             className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[8.5px] font-semibold leading-none tracking-[0.06em] transition-colors ${
               item.active
-                ? 'bg-cinnabar/15 text-cinnabar'
-                : 'border border-haze/80 bg-ink-raised/70 text-paper-faint group-hover:border-cinnabar/30 group-hover:text-cinnabar'
+                ? 'bg-cinnabar/15 text-cinnabar-fg'
+                : 'border border-haze/80 bg-ink-raised/70 text-paper-faint group-hover:border-cinnabar/30 group-hover:text-cinnabar-fg'
             }`}
           >
             {item.active ? (
@@ -992,9 +1020,9 @@ function CmsPresetEmptyState({
             type="button"
             onClick={onOpenHelp}
             aria-label="查看 CMS 站点说明"
-            className="inline-flex items-center gap-1.5 rounded-full border border-haze/90 bg-ink px-3.5 py-2 text-[11.5px] font-medium text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar active:scale-95"
+            className="inline-flex items-center gap-1.5 rounded-full border border-haze/90 bg-ink px-3.5 py-2 text-[11.5px] font-medium text-paper-muted transition-colors hover:border-cinnabar/60 hover:text-cinnabar-fg active:scale-95"
           >
-            <CircleAlert size={13} strokeWidth={1.8} className="text-cinnabar" />
+            <CircleAlert size={13} strokeWidth={1.8} className="text-cinnabar-fg" />
             了解用途与支持类型
           </button>
         )}

@@ -12,6 +12,7 @@ import Security
 /// JS 可见契约与 `SecureStorePlugin.java` 完全一致：
 /// - `set({key, value})` 成功 `resolve()`（空对象），缺参 `reject("key and value are required")`
 /// - `get({key})` 永远 `resolve({value: string | null})`，缺参 `reject("key is required")`
+/// - `getMany({keys})` 只接受最多 256 个 `secret.*` 字段，返回存在的 `{values}`；非法列表拒绝
 /// - `remove({key})` 成功 `resolve()`，缺参 `reject("key is required")`
 ///
 /// 读不到、读坏了、解不出 UTF-8 一律当作「没有值」并顺手清掉，绝不把明文写进日志；
@@ -23,6 +24,7 @@ public final class SecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getMany", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
     ]
 
@@ -119,6 +121,49 @@ public final class SecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
             }
 
             let found: [String: Any] = ["value": value]
+            call.resolve(found)
+        }
+    }
+
+    @objc func getMany(_ call: CAPPluginCall) {
+        guard let rawKeys = call.getArray("keys"), rawKeys.count <= 256 else {
+            call.reject("invalid secret field list")
+            return
+        }
+        var keys: [String] = []
+        keys.reserveCapacity(rawKeys.count)
+        for item in rawKeys {
+            guard let key = item as? String, key.hasPrefix("secret."),
+                  key.utf16.count > 7, key.utf16.count <= 512 else {
+                call.reject("invalid secret field")
+                return
+            }
+            keys.append(key)
+        }
+
+        queue.sync {
+            var values: [String: String] = [:]
+            for key in keys {
+                var query = Self.baseQuery(for: key)
+                query[kSecReturnData as String] = true
+                query[kSecMatchLimit as String] = kSecMatchLimitOne
+
+                var result: CFTypeRef?
+                let status = SecItemCopyMatching(query as CFDictionary, &result)
+                if status == errSecItemNotFound {
+                    continue
+                }
+                if status != errSecSuccess {
+                    call.reject("secure store read failed: \(Self.code(status))")
+                    return
+                }
+                guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
+                    Self.deleteItem(for: key)
+                    continue
+                }
+                values[key] = value
+            }
+            let found: [String: Any] = ["values": values]
             call.resolve(found)
         }
     }

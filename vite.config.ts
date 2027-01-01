@@ -15,6 +15,7 @@ import { imageReferer } from './src/lib/imageProxy.ts'
 import { planNodeUpstream } from './src/features/proxy/nodeAgent.ts'
 import type { ProxyPrefs } from './src/features/proxy/types.ts'
 import { type NewsSource } from './src/sources/registry.ts'
+import { ebookPdfWorker } from './scripts/ebook-pdf-worker-vite.ts'
 import { applyWebViewCssCompat } from './scripts/webview-css-compat.ts'
 import { applyUiScale } from './scripts/ui-scale-css.ts'
 
@@ -747,6 +748,7 @@ function unlayerCssPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [
+    ebookPdfWorker(),
     react(),
     tailwindcss(),
     unlayerCssPlugin(),

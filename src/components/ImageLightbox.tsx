@@ -14,7 +14,6 @@ import { ChevronLeft, ChevronRight, Download, FlipHorizontal2, FlipVertical2, Lo
 import { imageActionSources, saveImageToGallery, shareImage } from '../lib/imageActions'
 import { lockBodyScroll } from '../lib/bodyScrollLock'
 import { acquireNativeChromeTheme } from '../lib/nativeChrome'
-import { recoverAppScrollSurfaces } from '../lib/gestureStyles'
 import { shouldResetReaderPinchSequence } from '../lib/readerFontPinch'
 import type { GalleryImage } from '../lib/imageGallery'
 
@@ -57,6 +56,16 @@ const SLIDE_DURATION_MS = 240
 
 type Point = { x: number; y: number }
 type BusyAction = 'save' | 'share' | null
+
+// Capture is implicitly revoked on detach/cancel. Native WebViews can deliver the
+// terminal event after that change; an expired contact is not an application error.
+function releaseCapture(owner: HTMLElement | null, id: number) {
+  try {
+    if (owner?.hasPointerCapture(id)) owner.releasePointerCapture(id)
+  } catch (error) {
+    if (!(error instanceof DOMException) || !['NotFoundError', 'InvalidStateError'].includes(error.name)) throw error
+  }
+}
 
 function GallerySlide({ src, alt = '', current, imgRef, stageRef, onLoad, onError, browserMode }: {
   src: string
@@ -128,6 +137,7 @@ function GallerySlide({ src, alt = '', current, imgRef, stageRef, onLoad, onErro
  */
 export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, onNext, index = 0, total = 1, items, onSelect, overlayCloserRef, onAction, onBeforeAction, browserMode = false, contextLabel, onRetry, loadError, renderThumbnail, onResolveOriginal }: Props) {
   const stageRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const trackRef = useRef<HTMLDivElement>(null)
   const trackIndexRef = useRef(index)
@@ -337,7 +347,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
     panStartRef.current = null
     closingSwipeRef.current.active = false
     for (const pointerId of pointerIds) {
-      if (stage?.hasPointerCapture(pointerId)) stage.releasePointerCapture(pointerId)
+      releaseCapture(stage, pointerId)
     }
   }, [])
 
@@ -374,6 +384,15 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
     applyTransform(true)
   }, [applyTransform, cancelGesture, fitImage])
 
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    // Native ancestor/page gestures must not start behind a modal. Do not cancel
+    // defaults (thumbnail scrolling, clicks) or swallow terminal/cancel events.
+    const ownTouchStart = (event: TouchEvent) => event.stopPropagation()
+    dialog?.addEventListener('touchstart', ownTouchStart, { passive: true })
+    return () => dialog?.removeEventListener('touchstart', ownTouchStart)
+  }, [])
+
   useEffect(() => {
     // React clears refs before passive unmount cleanup; retain the capture owner.
     const stage = stageRef.current
@@ -381,18 +400,22 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'visible') cancelGesture()
     }
+    window.addEventListener('orientationchange', cancelGesture)
     window.addEventListener('blur', cancelGesture)
     window.addEventListener('pagehide', cancelGesture)
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => {
+      window.removeEventListener('orientationchange', cancelGesture)
       window.removeEventListener('blur', cancelGesture)
       window.removeEventListener('pagehide', cancelGesture)
       document.removeEventListener('visibilitychange', onVisibilityChange)
-      clearLongPress()
-      releaseStageCaptures(stage)
-      resetTrack()
-      unlock()
-      recoverAppScrollSurfaces()
+      try {
+        clearLongPress()
+        releaseStageCaptures(stage)
+        resetTrack()
+      } finally {
+        unlock()
+      }
     }
   }, [cancelGesture, clearLongPress, releaseStageCaptures, resetTrack])
 
@@ -642,10 +665,16 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
   const finishPointers = (event: ReactPointerEvent<HTMLDivElement>) => {
     clearLongPress()
     pointersRef.current.delete(event.pointerId)
-    if (stageRef.current?.hasPointerCapture(event.pointerId)) {
-      stageRef.current.releasePointerCapture(event.pointerId)
-    }
+    releaseCapture(stageRef.current, event.pointerId)
 
+    if (pointersRef.current.size === 1 && pinchStartRef.current) {
+      const t = transformRef.current
+      const [point] = pointersRef.current.values()
+      // Android keeps the remaining contact alive: there is no new pointerdown.
+      panStartRef.current = t.scale > MIN_SCALE + 0.01 ? { point, x: t.x, y: t.y } : null
+      movedRef.current = true
+      lastTapRef.current = null
+    }
     if (pointersRef.current.size < 2) pinchStartRef.current = null
     if (pointersRef.current.size === 0) {
       panStartRef.current = null
@@ -754,6 +783,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="查看图片"
@@ -909,7 +939,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
               }}
               onPointerUp={(event) => {
                 thumbnailDragRef.current = null
-                if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
+                releaseCapture(event.currentTarget, event.pointerId)
               }}
               onPointerCancel={() => { thumbnailDragRef.current = null }}
               onLostPointerCapture={() => { thumbnailDragRef.current = null }}
@@ -920,7 +950,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
                 <button key={`${item.src}:${position}`} type="button" aria-label={`查看第 ${position + 1} 张图片`}
                   aria-current={position === index ? 'true' : undefined} onClick={() => onSelect(position)}
                   style={browserMode ? { minHeight: 44, minWidth: 44 } : undefined}
-                  className={`relative grid h-[60px] w-[60px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 transition-[border-color,opacity] [@media(max-height:500px)]:h-10 [@media(max-height:500px)]:w-12 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper ${position === index ? 'border-cinnabar-soft opacity-100' : 'border-transparent opacity-50 hover:opacity-90'}`}>
+                  className={`relative grid h-[60px] w-[60px] shrink-0 place-items-center overflow-hidden rounded-lg border-2 transition-[border-color,opacity] [@media(max-height:500px)]:h-10 [@media(max-height:500px)]:w-12 motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-paper ${position === index ? 'border-cinnabar-fg opacity-100' : 'border-transparent opacity-50 hover:opacity-90'}`}>
                   {renderThumbnail ? renderThumbnail(item, position) : <img src={item.src || undefined} alt="" loading="lazy" draggable={false} referrerPolicy="no-referrer" className="h-full w-full object-cover" />}
                   <span className={'absolute bottom-0.5 right-0.5 rounded px-1 ' + (browserMode ? 'bg-ink-raised/90 text-[13px] leading-5 text-paper tabular-nums' : 'bg-black/60 font-mono text-[8px] leading-3 text-white')}>{position + 1}</span>
                 </button>
@@ -968,7 +998,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
                 onClick={() => void runAction('save')}
                 className="flex items-center gap-3 rounded-xl border border-haze bg-ink/50 px-4 py-3.5 text-left text-[14px] text-paper disabled:opacity-50"
               >
-                <Download size={18} strokeWidth={1.6} className={browserMode ? undefined : 'text-cinnabar-soft'} />
+                <Download size={18} strokeWidth={1.6} className={browserMode ? undefined : 'text-cinnabar-fg'} />
                 <span className="flex-1">{busy === 'save' ? '正在保存…' : '保存到相册'}</span>
               </button>
               <button
@@ -977,7 +1007,7 @@ export function ImageLightbox({ src, actionSrc, alt = '', onClose, onPrevious, o
                 onClick={() => void runAction('share')}
                 className="flex items-center gap-3 rounded-xl border border-haze bg-ink/50 px-4 py-3.5 text-left text-[14px] text-paper disabled:opacity-50"
               >
-                <Share2 size={18} strokeWidth={1.6} className={browserMode ? undefined : 'text-cinnabar-soft'} />
+                <Share2 size={18} strokeWidth={1.6} className={browserMode ? undefined : 'text-cinnabar-fg'} />
                 <span className="flex-1">{busy === 'share' ? '正在准备…' : '分享'}</span>
               </button>
               <button
