@@ -485,10 +485,14 @@ export async function ensureAppleLanguagePack(
 export class AppleTranslationProvider implements TranslationProvider {
   readonly id = 'apple' as const
 
-  async translate(request: TranslationRequest): Promise<string[]> {
+  assertConfigured(): void {
     if (!isAppleTranslationAvailable()) {
       throw new Error('当前系统不支持 iOS 内置翻译（需要 iOS 18 及以上）')
     }
+  }
+
+  async translate(request: TranslationRequest): Promise<string[]> {
+    this.assertConfigured()
     const sourceLanguage = requireConcreteSource(this.id, request.sourceLanguage)
     const source = language(this.id, sourceLanguage) as TranslationLanguage
     const target = language(this.id, request.targetLanguage) as TranslationLanguage
